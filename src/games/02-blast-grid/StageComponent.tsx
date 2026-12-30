@@ -331,6 +331,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [showGuide, setShowGuide] = useState(false);
+  const [blastFlashKey, setBlastFlashKey] = useState(0);
+  const [showSdAlert, setShowSdAlert] = useState(false);
   const [soloBotCount, setSoloBotCount] = useState(3);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [connectedWait, setConnectedWait] = useState(!room.isHost);
@@ -365,7 +367,14 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       case 'death': audio.death(); break;
       case 'ironSlam': audio.ironSlam(); break;
       case 'countdown': audio.countdownPip(false); break;
-      case 'roundStart': audio.countdownPip(true); break;
+      case 'roundStart':
+        audio.countdownPip(true);
+        setBlastFlashKey((k) => k + 1);
+        break;
+      case 'suddenDeath':
+        setShowSdAlert(true);
+        window.setTimeout(() => setShowSdAlert(false), 2600);
+        break;
       case 'roundEnd': audio.roundWin(false); break;
       case 'matchEnd': audio.roundWin(true); break;
     }
@@ -974,7 +983,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
               }}
             >
               <RotateCcw size={13} />
-              Rematch
+              <span className="bg-btn-label">Rematch</span>
             </button>
           )}
 
@@ -982,20 +991,22 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             <button
               type="button"
               className="bg-icon-btn"
+              title="Back to Lobby"
               onClick={handleSafeExit(onExitToLobby)}
             >
               <ArrowLeft size={13} />
-              Lobby
+              <span className="bg-btn-label">Lobby</span>
             </button>
           )}
 
           <button
             type="button"
             className="bg-icon-btn is-danger"
+            title="Leave Room"
             onClick={handleSafeExit(onLeaveRoom)}
           >
             <LogOut size={13} />
-            Leave
+            <span className="bg-btn-label">Leave</span>
           </button>
         </div>
       </header>
@@ -1100,6 +1111,18 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
               {Math.max(1, Math.ceil(hud.phaseTimer))}
             </div>
           </div>
+        )}
+
+        {/* Kinetic BLAST! Launch Flash */}
+        {blastFlashKey > 0 && hud?.phase === 'playing' && hud.elapsed < 0.7 && (
+          <div key={blastFlashKey} className="bg-blast-flash">
+            <div className="bg-blast-text">BLAST!</div>
+          </div>
+        )}
+
+        {/* Sudden Death Collapse Warning Banner */}
+        {showSdAlert && hud?.phase === 'playing' && (
+          <div className="bg-sd-alert">⚠ SUDDEN DEATH — IRON WALLS COLLAPSING</div>
         )}
 
         {/* Ghost Revenge Cart Live Bar */}

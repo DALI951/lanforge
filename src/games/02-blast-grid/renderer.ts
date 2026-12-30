@@ -75,13 +75,13 @@ export class BlastGridRenderer {
   private wickSparkAccum = 0;
 
   constructor() {
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < 30; i++) {
       this.embers.push({
         x: Math.random(),
         y: Math.random(),
-        vy: 0.014 + Math.random() * 0.03,
+        vy: 0.014 + Math.random() * 0.028,
         vx: (Math.random() - 0.5) * 0.012,
-        size: 1 + Math.random() * 1.9,
+        size: 1 + Math.random() * 2.0,
         alpha: 0.12 + Math.random() * 0.22,
         phase: Math.random() * Math.PI * 2
       });
@@ -101,55 +101,55 @@ export class BlastGridRenderer {
     switch (ev.kind) {
       case 'explode': {
         const power = ev.power ?? 1;
-        this.shakeMag = Math.min(18, Math.max(this.shakeMag, (4.8 + power * 2.1) * mult));
-        this.flashAlpha = Math.max(this.flashAlpha, Math.min(0.22, (0.055 + power * 0.025) * mult));
+        this.shakeMag = Math.min(18, Math.max(this.shakeMag, (5.2 + power * 2.2) * mult));
+        this.flashAlpha = Math.max(this.flashAlpha, Math.min(0.22, (0.055 + power * 0.026) * mult));
         this.flashColor = ev.color || '#FB923C';
         if (ev.x !== undefined && ev.y !== undefined) {
           this.scorches.push({ x: Math.floor(ev.x), y: Math.floor(ev.y), alpha: 0.42 });
           if (this.scorches.length > 75) this.scorches.shift();
-          this.spawnBurst(ev.x, ev.y, 14 + power * 3, ev.color || '#FDBA74', 'spark', 4.8);
-          this.spawnBurst(ev.x, ev.y, 4, '#FEF08A', 'ember', 2.8);
-          this.spawnRing(ev.x, ev.y, ev.color || '#FDBA74', 1.55);
+          this.spawnBurst(ev.x, ev.y, 14 + power * 3, ev.color || '#FDBA74', 'spark', 5.0);
+          this.spawnBurst(ev.x, ev.y, 5, '#FEF08A', 'ember', 2.9);
+          this.spawnRing(ev.x, ev.y, ev.color || '#FDBA74', 1.65);
           if (ev.text) {
-            this.spawnText(ev.x, ev.y - 0.45, ev.text, '#FDE047', 1.2);
+            this.spawnText(ev.x, ev.y - 0.48, ev.text, '#FDE047', 1.24);
           }
         }
         break;
       }
       case 'crateBreak':
         if (ev.x !== undefined && ev.y !== undefined) {
-          this.spawnBurst(ev.x, ev.y, 10, '#F59E0B', 'debris', 3.6);
+          this.spawnBurst(ev.x, ev.y, 11, '#F59E0B', 'debris', 3.7);
           this.spawnBurst(ev.x, ev.y, 4, '#94A3B8', 'smoke', 1.4);
         }
         break;
       case 'ironSlam':
-        this.shakeMag = Math.min(16, Math.max(this.shakeMag, 6.2 * mult));
+        this.shakeMag = Math.min(16, Math.max(this.shakeMag, 6.5 * mult));
         if (ev.x !== undefined && ev.y !== undefined) {
-          this.spawnBurst(ev.x, ev.y, 12, '#FACC15', 'spark', 3.4);
+          this.spawnBurst(ev.x, ev.y, 12, '#FACC15', 'spark', 3.5);
           this.spawnBurst(ev.x, ev.y, 7, '#64748B', 'smoke', 1.9);
-          this.spawnRing(ev.x, ev.y, '#FACC15', 1.3);
+          this.spawnRing(ev.x, ev.y, '#FACC15', 1.35);
         }
         break;
       case 'death':
-        this.shakeMag = Math.min(18, Math.max(this.shakeMag, 8.5 * mult));
+        this.shakeMag = Math.min(18, Math.max(this.shakeMag, 8.8 * mult));
         if (ev.x !== undefined && ev.y !== undefined) {
-          this.spawnBurst(ev.x, ev.y, 26, ev.color || '#F43F5E', 'spark', 5.4);
-          this.spawnRing(ev.x, ev.y, ev.color || '#F43F5E', 1.95);
-          if (ev.text) this.spawnText(ev.x, ev.y - 0.6, ev.text, ev.color || '#FDA4AF', 1.22);
+          this.spawnBurst(ev.x, ev.y, 28, ev.color || '#F43F5E', 'spark', 5.6);
+          this.spawnRing(ev.x, ev.y, ev.color || '#F43F5E', 2.0);
+          if (ev.text) this.spawnText(ev.x, ev.y - 0.62, ev.text, ev.color || '#FDA4AF', 1.22);
         }
         break;
       case 'shieldBreak':
         if (ev.x !== undefined && ev.y !== undefined) {
           this.spawnBurst(ev.x, ev.y, 18, '#34D399', 'spark', 4.6);
-          this.spawnRing(ev.x, ev.y, '#34D399', 1.55);
-          if (ev.text) this.spawnText(ev.x, ev.y - 0.55, ev.text, '#6EE7B7', 1.1);
+          this.spawnRing(ev.x, ev.y, '#34D399', 1.6);
+          if (ev.text) this.spawnText(ev.x, ev.y - 0.56, ev.text, '#6EE7B7', 1.12);
         }
         break;
       case 'pickup':
         if (ev.x !== undefined && ev.y !== undefined) {
           this.spawnBurst(ev.x, ev.y, 12, ev.color || '#38BDF8', 'ember', 3.0);
-          this.spawnRing(ev.x, ev.y, ev.color || '#38BDF8', 1.0);
-          if (ev.text) this.spawnText(ev.x, ev.y - 0.48, ev.text, ev.color || '#FFFFFF', 1.0);
+          this.spawnRing(ev.x, ev.y, ev.color || '#38BDF8', 1.05);
+          if (ev.text) this.spawnText(ev.x, ev.y - 0.5, ev.text, ev.color || '#FFFFFF', 1.02);
         }
         break;
       case 'curse':
@@ -162,13 +162,13 @@ export class BlastGridRenderer {
       case 'kick':
       case 'throw':
         if (ev.x !== undefined && ev.y !== undefined) {
-          this.spawnBurst(ev.x, ev.y, 7, ev.color || '#FACC15', 'spark', 2.7);
-          if (ev.text) this.spawnText(ev.x, ev.y - 0.38, ev.text, ev.color || '#FDE047', 0.9);
+          this.spawnBurst(ev.x, ev.y, 7, ev.color || '#FACC15', 'spark', 2.8);
+          if (ev.text) this.spawnText(ev.x, ev.y - 0.4, ev.text, ev.color || '#FDE047', 0.92);
         }
         break;
       case 'ghostLob':
         if (ev.x !== undefined && ev.y !== undefined) {
-          this.spawnRing(ev.x, ev.y, '#C084FC', 1.15);
+          this.spawnRing(ev.x, ev.y, '#C084FC', 1.2);
         }
         break;
       case 'powerupBurn':
@@ -177,8 +177,8 @@ export class BlastGridRenderer {
         }
         break;
       case 'suddenDeath':
-        this.shakeMag = Math.max(this.shakeMag, 9 * mult);
-        this.flashAlpha = Math.max(this.flashAlpha, 0.22 * mult);
+        this.shakeMag = Math.max(this.shakeMag, 9.5 * mult);
+        this.flashAlpha = Math.max(this.flashAlpha, 0.24 * mult);
         this.flashColor = '#F43F5E';
         break;
     }
@@ -260,22 +260,22 @@ export class BlastGridRenderer {
       this.resetArenaEffects();
     }
 
-    // Emit live fuse wick sparks from ticking bombs
+    // Continuous fuse wick spark particles
     if (!reducedMotion) {
       this.wickSparkAccum += dt;
-      if (this.wickSparkAccum >= 0.055) {
+      if (this.wickSparkAccum >= 0.05) {
         this.wickSparkAccum = 0;
         for (const b of state.bombs) {
           if (b.flying || b.remote) continue;
           this.particles.push({
-            x: b.x + 0.22,
-            y: b.y - 0.36,
-            vx: (Math.random() - 0.3) * 1.4,
-            vy: -0.9 - Math.random() * 1.2,
-            life: 0.18 + Math.random() * 0.12,
+            x: b.x + 0.24,
+            y: b.y - 0.38,
+            vx: (Math.random() - 0.25) * 1.5,
+            vy: -1.0 - Math.random() * 1.3,
+            life: 0.17 + Math.random() * 0.13,
             maxLife: 0.3,
             size: 0.045 + Math.random() * 0.035,
-            color: Math.random() > 0.4 ? '#FEF08A' : '#FB923C',
+            color: Math.random() > 0.38 ? '#FEF08A' : '#FB923C',
             kind: 'spark',
             rot: 0,
             vrot: 0
@@ -286,25 +286,25 @@ export class BlastGridRenderer {
 
     this.updateFX(dt, reducedMotion);
 
-    // 1. Atmospheric Obsidian-Navy Foundry Backdrop (clean contrast against warm amber crates & flames)
+    // 1. Atmospheric Deep-Navy Obsidian Backdrop
     const bgGrad = ctx.createRadialGradient(
       canvasW * 0.5,
-      canvasH * 0.46,
+      canvasH * 0.48,
       canvasW * 0.06,
       canvasW * 0.5,
       canvasH * 0.5,
       Math.max(canvasW, canvasH) * 0.72
     );
-    bgGrad.addColorStop(0, '#161C2E');
-    bgGrad.addColorStop(0.55, '#0C101B');
-    bgGrad.addColorStop(1, '#06080F');
+    bgGrad.addColorStop(0, '#161D30');
+    bgGrad.addColorStop(0.55, '#0B0F1A');
+    bgGrad.addColorStop(1, '#05070D');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, canvasW, canvasH);
 
-    // Subtle foundry background blueprint grid lines
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.03)';
+    // Subtle tactical grid lines in outer void
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.032)';
     ctx.lineWidth = 1;
-    const bgStep = 40;
+    const bgStep = 42;
     ctx.beginPath();
     for (let x = 0; x < canvasW; x += bgStep) {
       ctx.moveTo(x, 0);
@@ -316,7 +316,7 @@ export class BlastGridRenderer {
     }
     ctx.stroke();
 
-    // Floating warm embers in background void
+    // Ambient warm floating foundry embers
     if (!reducedMotion) {
       for (const m of this.embers) {
         m.y -= m.vy * dt;
@@ -334,8 +334,8 @@ export class BlastGridRenderer {
       }
     }
 
-    // 2. Tight, Generous Arena Sizing (maximizes playable tile clarity!)
-    const railPad = state.settings.revengeCarts ? 1.12 : 0.38;
+    // 2. Tight Generous Arena Framing (maximizes tile size cleanly!)
+    const railPad = state.settings.revengeCarts ? 1.08 : 0.35;
     const totalCols = state.width + railPad * 2;
     const totalRows = state.height + railPad * 2;
     const tile = Math.floor(Math.min((canvasW - 18) / totalCols, (canvasH - 16) / totalRows));
@@ -349,21 +349,27 @@ export class BlastGridRenderer {
     ctx.save();
     ctx.translate(ox, oy);
 
-    // 3. Warm Foundry Chassis Aura & Outer Frame
-    this.drawArenaChassis(ctx, gridW, gridH, clampedTile, state.suddenDeathStarted && state.phase === 'playing');
+    // 3. Foundry Arena Chassis Frame & Corner Hazard Brackets
+    this.drawArenaChassis(
+      ctx,
+      gridW,
+      gridH,
+      clampedTile,
+      state.suddenDeathStarted && state.phase === 'playing'
+    );
 
     // 4. Outer Ghost Revenge Rail Track
     if (state.settings.revengeCarts) {
       this.drawRevengeRail(ctx, state.width, state.height, clampedTile);
     }
 
-    // 5. Recessed Slate Arena Floor + Cast Ambient Occlusion Shadows
+    // 5. Recessed Slate Arena Floor + 2.5D Cast AO Shadows
     this.drawFloor(ctx, state, clampedTile);
 
-    // 6. Subtle Imminent Blast-Lane Danger Shimmer (helps read chains & escape cleanly!)
+    // 6. Imminent Blast-Lane Heat Preview (final 0.85s of fuse)
     const imminentDangerTiles = this.drawBlastLanePreview(ctx, state, clampedTile);
 
-    // 7. Fading Scorch Decals & Dynamic Flame/Bomb Light Bounce
+    // 7. Scorch Decals & Dynamic Warm Light Bounce
     this.drawScorches(ctx, clampedTile);
     this.drawDynamicGlows(ctx, state, clampedTile);
 
@@ -375,7 +381,25 @@ export class BlastGridRenderer {
       this.drawPowerUp(ctx, pu, clampedTile);
     }
 
-    // 10. 2.5D Walls, Crates, Iron Blocks (Row-sorted for crisp depth overlap)
+    // 10. Depth-Sorted Arena Layer (Row-by-row 2.5D Walls, Crates, Iron Blocks, Bombs & Bombers!)
+    // Interleaving row-by-row ensures bombers walking behind tall 2.5D crates/pillars tuck cleanly!
+    const livingByRow = new Map<number, PlayerEntity[]>();
+    for (const p of state.players) {
+      if (!p.alive) continue;
+      const row = Math.max(0, Math.min(state.height - 1, Math.floor(p.y)));
+      const bucket = livingByRow.get(row);
+      if (bucket) bucket.push(p);
+      else livingByRow.set(row, [p]);
+    }
+    const bombsByRow = new Map<number, BombEntity[]>();
+    for (const b of state.bombs) {
+      if (b.flying) continue;
+      const row = Math.max(0, Math.min(state.height - 1, Math.floor(b.y)));
+      const bucket = bombsByRow.get(row);
+      if (bucket) bucket.push(b);
+      else bombsByRow.set(row, [b]);
+    }
+
     for (let y = 0; y < state.height; y++) {
       for (let x = 0; x < state.width; x++) {
         const t = state.tiles[y * state.width + x];
@@ -393,39 +417,40 @@ export class BlastGridRenderer {
           this.drawIronBlock(ctx, x, y, clampedTile);
         }
       }
+
+      const rowBombs = bombsByRow.get(y);
+      if (rowBombs) {
+        for (const b of rowBombs) this.drawBomb(ctx, b, clampedTile);
+      }
+
+      const rowPlayers = livingByRow.get(y);
+      if (rowPlayers) {
+        rowPlayers.sort((a, b) => a.y - b.y);
+        for (const p of rowPlayers) {
+          const pIdx = Math.floor(p.y) * state.width + Math.floor(p.x);
+          this.drawPlayer(ctx, p, p.id === selfId, imminentDangerTiles.has(pIdx), clampedTile);
+        }
+      }
     }
 
-    // 11. Local Ghost Mortar Reticle
+    // 11. Local Ghost Mortar Target Reticle
     const me = state.players.find((p) => p.id === selfId);
     if (me && !me.alive && me.ghost && state.settings.revengeCarts) {
       this.drawGhostReticle(ctx, me, state, clampedTile);
     }
 
-    // 12. Ground Bombs
-    for (const b of state.bombs) {
-      if (!b.flying) this.drawBomb(ctx, b, clampedTile);
-    }
-
-    // 13. Multi-Layer Plasma Flames
+    // 12. Multi-Layer Plasma Flames
     this.drawFlames(ctx, state.flames, clampedTile);
 
-    // 14. Living Bombers (Y-sorted for natural 2.5D overlap)
-    const living = state.players.filter((p) => p.alive).sort((a, b) => a.y - b.y);
-    for (const p of living) {
-      const pIdx = Math.floor(p.y) * state.width + Math.floor(p.x);
-      const inPanic = imminentDangerTiles.has(pIdx);
-      this.drawPlayer(ctx, p, p.id === selfId, inPanic, clampedTile);
-    }
-
-    // 15. Flying / Lobbed Bombs (rendered above walls & characters with Z-arc)
+    // 13. Flying / Lobbed Bombs (high arc above all walls & bombers)
     for (const b of state.bombs) {
       if (b.flying) this.drawBomb(ctx, b, clampedTile);
     }
 
-    // 16. Descending Sudden-Death Iron Slams
+    // 14. Descending Sudden-Death Iron Slams
     this.drawFallingSlams(ctx, state, clampedTile);
 
-    // 17. Ghost Revenge Rail Carts
+    // 15. Ghost Revenge Rail Carts
     if (state.settings.revengeCarts) {
       for (const p of state.players) {
         if (!p.alive && p.ghost) {
@@ -434,7 +459,7 @@ export class BlastGridRenderer {
       }
     }
 
-    // 18. World-Space Particles & Floating Callouts
+    // 16. World-Space Particles & Floating Callouts
     this.drawParticles(ctx, clampedTile);
     this.drawFloatingTexts(ctx, clampedTile);
 
@@ -512,34 +537,39 @@ export class BlastGridRenderer {
     suddenDeathActive: boolean
   ): void {
     ctx.save();
-    // Deep drop shadow under arena deck
-    ctx.shadowColor = suddenDeathActive ? 'rgba(244, 63, 94, 0.35)' : 'rgba(0, 0, 0, 0.72)';
-    ctx.shadowBlur = 32;
-    ctx.shadowOffsetY = 10;
-    ctx.fillStyle = '#0D121E';
-    this.roundRect(ctx, -5, -5, gridW + 10, gridH + 10, Math.max(8, tile * 0.24));
+    ctx.shadowColor = suddenDeathActive ? 'rgba(244, 63, 94, 0.38)' : 'rgba(0, 0, 0, 0.78)';
+    ctx.shadowBlur = 34;
+    ctx.shadowOffsetY = 12;
+    ctx.fillStyle = '#0D1322';
+    this.roundRect(ctx, -6, -6, gridW + 12, gridH + 12, Math.max(9, tile * 0.25));
     ctx.fill();
     ctx.shadowColor = 'transparent';
 
-    // Crisp outer metallic trim
     const rimColor = suddenDeathActive
-      ? `rgba(244, 63, 94, ${0.55 + 0.35 * Math.sin(this.time * 7)})`
-      : 'rgba(148, 163, 184, 0.28)';
+      ? `rgba(244, 63, 94, ${0.58 + 0.34 * Math.sin(this.time * 7)})`
+      : 'rgba(148, 163, 184, 0.32)';
     ctx.strokeStyle = rimColor;
     ctx.lineWidth = suddenDeathActive ? 2.5 : 1.5;
-    this.roundRect(ctx, -4, -4, gridW + 8, gridH + 8, Math.max(7, tile * 0.22));
+    this.roundRect(ctx, -5, -5, gridW + 10, gridH + 10, Math.max(8, tile * 0.22));
     ctx.stroke();
 
-    // Accent corner brackets
-    const bLen = Math.min(22, tile * 0.55);
+    // Inner glowing ember lip around the walkable interior perimeter
+    ctx.strokeStyle = suddenDeathActive
+      ? 'rgba(244, 63, 94, 0.45)'
+      : 'rgba(251, 146, 60, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(tile - 0.5, tile - 0.5, gridW - tile * 2 + 1, gridH - tile * 2 + 1);
+
+    // Bold chamfered corner brackets
+    const bLen = Math.min(24, tile * 0.6);
     ctx.strokeStyle = suddenDeathActive ? '#FB7185' : '#FB923C';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2.6;
     ctx.lineCap = 'round';
     const corners: [number, number, number, number][] = [
-      [-6, -6, 1, 1],
-      [gridW + 6, -6, -1, 1],
-      [-6, gridH + 6, 1, -1],
-      [gridW + 6, gridH + 6, -1, -1]
+      [-7, -7, 1, 1],
+      [gridW + 7, -7, -1, 1],
+      [-7, gridH + 7, 1, -1],
+      [gridW + 7, gridH + 7, -1, -1]
     ];
     for (const [cx, cy, sx, sy] of corners) {
       ctx.beginPath();
@@ -560,22 +590,19 @@ export class BlastGridRenderer {
     const r = tile * 0.36;
 
     ctx.save();
-    // Recessed dark track channel
-    ctx.strokeStyle = 'rgba(15, 20, 36, 0.9)';
+    ctx.strokeStyle = 'rgba(13, 18, 34, 0.92)';
     ctx.lineWidth = Math.max(8, tile * 0.24);
     this.roundRect(ctx, x0, y0, rw, rh, r);
     ctx.stroke();
 
-    // Metallic rail guide
     ctx.strokeStyle = 'rgba(167, 139, 250, 0.28)';
     ctx.lineWidth = Math.max(2, tile * 0.055);
     this.roundRect(ctx, x0, y0, rw, rh, r);
     ctx.stroke();
 
-    // Animated directional pulse along rail
     ctx.setLineDash([tile * 0.26, tile * 0.54]);
     ctx.lineDashOffset = -this.time * tile * 0.85;
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.45)';
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.48)';
     ctx.lineWidth = Math.max(1.5, tile * 0.045);
     this.roundRect(ctx, x0, y0, rw, rh, r);
     ctx.stroke();
@@ -590,38 +617,49 @@ export class BlastGridRenderer {
         const px = x * tile;
         const py = y * tile;
         const alt = (x + y) % 2 === 0;
-        ctx.fillStyle = alt ? '#171D2C' : '#1D2436';
+        ctx.fillStyle = alt ? '#171E2E' : '#1E263A';
         ctx.fillRect(px, py, tile + 0.5, tile + 0.5);
 
-        // Crisp subtle bevel grout
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
+        // Crisp recessed panel grout
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.036)';
         ctx.lineWidth = 1;
         ctx.strokeRect(px + 0.5, py + 0.5, tile - 1, tile - 1);
 
         // Subtle corridor intersection pip
         if (x > 0 && y > 0 && x < width - 1 && y < height - 1 && x % 2 === 1 && y % 2 === 1) {
-          ctx.fillStyle = 'rgba(148, 163, 184, 0.09)';
+          ctx.fillStyle = 'rgba(148, 163, 184, 0.1)';
           ctx.beginPath();
-          ctx.arc(px + tile * 0.5, py + tile * 0.5, Math.max(1.5, tile * 0.045), 0, Math.PI * 2);
+          ctx.arc(px + tile * 0.5, py + tile * 0.5, Math.max(1.5, tile * 0.048), 0, Math.PI * 2);
           ctx.fill();
         }
 
-        // Cast 2.5D ambient occlusion shadow from any solid block immediately above this empty tile!
+        // Cast 2.5D ambient occlusion shadow from any block directly above
         if (tiles[y * width + x] === 0 && y > 0 && tiles[(y - 1) * width + x] !== 0) {
-          const sh = Math.max(4, tile * 0.22);
+          const sh = Math.max(5, tile * 0.25);
           const ao = ctx.createLinearGradient(px, py, px, py + sh);
-          ao.addColorStop(0, 'rgba(3, 5, 11, 0.56)');
+          ao.addColorStop(0, 'rgba(3, 5, 11, 0.62)');
           ao.addColorStop(1, 'rgba(3, 5, 11, 0)');
           ctx.fillStyle = ao;
           ctx.fillRect(px, py, tile, sh);
         }
       }
     }
+
+    // Subtle warm spotlight radial lighting in center of floor
+    const glow = ctx.createRadialGradient(
+      (width * tile) / 2,
+      (height * tile) / 2,
+      tile,
+      (width * tile) / 2,
+      (height * tile) / 2,
+      Math.max(width, height) * tile * 0.58
+    );
+    glow.addColorStop(0, 'rgba(251, 146, 60, 0.05)');
+    glow.addColorStop(1, 'rgba(4, 7, 15, 0.16)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(tile, tile, (width - 2) * tile, (height - 2) * tile);
   }
 
-  /**
-   * Subtle floor warning shimmer along unobstructed blast lanes in the final 0.8s of a bomb's fuse.
-   */
   private drawBlastLanePreview(
     ctx: CanvasRenderingContext2D,
     state: RenderState,
@@ -631,13 +669,11 @@ export class BlastGridRenderer {
     const { width, height, tiles } = state;
 
     for (const b of state.bombs) {
-      if (b.flying) continue;
-      if (b.remote) continue;
-      if (b.fuse > 0.85) continue;
+      if (b.flying || b.remote || b.fuse > 0.85) continue;
 
       const urgency = Math.max(0, Math.min(1, 1 - b.fuse / 0.85));
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 24);
-      const alpha = (0.08 + urgency * 0.16) * (0.7 + pulse * 0.3);
+      const alpha = (0.09 + urgency * 0.17) * (0.7 + pulse * 0.3);
       const fill = b.isGhost
         ? `rgba(192, 132, 252, ${alpha})`
         : `rgba(244, 63, 94, ${alpha})`;
@@ -670,8 +706,8 @@ export class BlastGridRenderer {
       const cx = (s.x + 0.5) * tile;
       const cy = (s.y + 0.5) * tile;
       const g = ctx.createRadialGradient(cx, cy, tile * 0.05, cx, cy, tile * 0.62);
-      g.addColorStop(0, `rgba(6, 8, 14, ${s.alpha})`);
-      g.addColorStop(1, 'rgba(6, 8, 14, 0)');
+      g.addColorStop(0, `rgba(5, 7, 13, ${s.alpha})`);
+      g.addColorStop(1, 'rgba(5, 7, 13, 0)');
       ctx.fillStyle = g;
       ctx.fillRect(cx - tile * 0.65, cy - tile * 0.65, tile * 1.3, tile * 1.3);
     }
@@ -684,10 +720,10 @@ export class BlastGridRenderer {
       const ratio = Math.max(0, f.timer / Math.max(0.01, f.maxTimer));
       const cx = (f.x + 0.5) * tile;
       const cy = (f.y + 0.5) * tile;
-      const r = tile * 1.25;
+      const r = tile * 1.3;
       const g = ctx.createRadialGradient(cx, cy, tile * 0.05, cx, cy, r);
       const rgb = f.isGhost ? '192, 132, 252' : '251, 146, 60';
-      g.addColorStop(0, `rgba(${rgb}, ${0.26 * ratio})`);
+      g.addColorStop(0, `rgba(${rgb}, ${0.28 * ratio})`);
       g.addColorStop(1, `rgba(${rgb}, 0)`);
       ctx.fillStyle = g;
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -698,13 +734,13 @@ export class BlastGridRenderer {
       const urgency = b.remote
         ? 0.4 + 0.35 * Math.sin(this.time * 9)
         : Math.max(0, 1 - b.fuse / Math.max(0.1, b.maxFuse));
-      if (urgency < 0.3 && !b.isGhost) continue;
+      if (urgency < 0.28 && !b.isGhost) continue;
       const cx = b.x * tile;
       const cy = b.y * tile;
-      const r = tile * (0.85 + urgency * 0.45);
+      const r = tile * (0.9 + urgency * 0.45);
       const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
       const rgb = b.isGhost ? '192, 132, 252' : b.remote ? '217, 70, 239' : '251, 113, 133';
-      g.addColorStop(0, `rgba(${rgb}, ${0.14 + urgency * 0.16})`);
+      g.addColorStop(0, `rgba(${rgb}, ${0.15 + urgency * 0.16})`);
       g.addColorStop(1, `rgba(${rgb}, 0)`);
       ctx.fillStyle = g;
       ctx.fillRect(cx - r, cy - r, r * 2, r * 2);
@@ -713,7 +749,7 @@ export class BlastGridRenderer {
   }
 
   /**
-   * 2.5D Machined Titanium Pillar with bright beveled top plate and dark extruded front face.
+   * True 2.5D Machined Titanium Pillar with upward diorama elevation & bolted armor plate.
    */
   private drawSteelPillar(
     ctx: CanvasRenderingContext2D,
@@ -725,54 +761,66 @@ export class BlastGridRenderer {
     const px = x * tile;
     const py = y * tile;
     const pad = isBorder ? 0.5 : Math.max(1.5, tile * 0.045);
+    const lift = isBorder ? tile * 0.06 : tile * 0.1;
     const w = tile - pad * 2;
     const h = tile - pad * 2;
-    const lip = isBorder ? Math.max(3, tile * 0.12) : Math.max(4, tile * 0.17);
+    const lip = isBorder ? Math.max(4, tile * 0.16) : Math.max(5, tile * 0.22);
     const rad = Math.max(3, tile * 0.14);
 
-    // Extruded dark 3D front face
-    ctx.fillStyle = isBorder ? '#1A2233' : '#1E293B';
-    this.roundRect(ctx, px + pad, py + pad + 1, w, h, rad);
+    // Extruded dark front vertical wall
+    ctx.fillStyle = isBorder ? '#1A2334' : '#1E293B';
+    this.roundRect(ctx, px + pad, py + pad - lift + 2, w, h + lift - 2, rad);
     ctx.fill();
 
-    // Raised metallic top face
-    const topH = h - lip;
-    const faceGrad = ctx.createLinearGradient(px + pad, py + pad, px + pad + w, py + pad + topH);
+    // Raised bright brushed-steel top plate
+    const topY = py + pad - lift;
+    const topH = h + lift - lip;
+    const faceGrad = ctx.createLinearGradient(px + pad, topY, px + pad + w, topY + topH);
     if (isBorder) {
-      faceGrad.addColorStop(0, '#475569');
-      faceGrad.addColorStop(1, '#334155');
+      faceGrad.addColorStop(0, '#4B5B73');
+      faceGrad.addColorStop(1, '#313E52');
     } else {
-      faceGrad.addColorStop(0, '#64748B');
+      faceGrad.addColorStop(0, '#74869E');
       faceGrad.addColorStop(1, '#475569');
     }
     ctx.fillStyle = faceGrad;
-    this.roundRect(ctx, px + pad, py + pad, w, topH, rad);
+    this.roundRect(ctx, px + pad, topY, w, topH, rad);
     ctx.fill();
 
-    // Recessed inner armor cap
+    // Inner recessed titanium cap
     const ip = pad + tile * 0.13;
     const innerH = Math.max(4, topH - tile * 0.24);
-    ctx.fillStyle = isBorder ? '#2C384E' : '#3B495E';
-    this.roundRect(ctx, px + ip, py + ip, tile - ip * 2, innerH, Math.max(2, rad * 0.6));
+    ctx.fillStyle = isBorder ? '#2C394E' : '#3C4B62';
+    this.roundRect(ctx, px + ip, topY + tile * 0.12, tile - ip * 2, innerH, Math.max(2, rad * 0.55));
     ctx.fill();
 
-    // Top-left bright metallic specular rim
-    ctx.strokeStyle = isBorder ? 'rgba(226, 232, 240, 0.22)' : 'rgba(241, 245, 249, 0.36)';
+    // Diagonal metallic highlight sheen on interior pillars
+    if (!isBorder) {
+      ctx.strokeStyle = 'rgba(241, 245, 249, 0.14)';
+      ctx.lineWidth = Math.max(1.2, tile * 0.045);
+      ctx.beginPath();
+      ctx.moveTo(px + ip + 3, topY + tile * 0.12 + innerH - 3);
+      ctx.lineTo(px + tile - ip - 3, topY + tile * 0.12 + 3);
+      ctx.stroke();
+    }
+
+    // Specular rim
+    ctx.strokeStyle = isBorder ? 'rgba(226, 232, 240, 0.22)' : 'rgba(241, 245, 249, 0.42)';
     ctx.lineWidth = 1;
-    this.roundRect(ctx, px + pad + 0.5, py + pad + 0.5, w - 1, topH - 1, rad);
+    this.roundRect(ctx, px + pad + 0.5, topY + 0.5, w - 1, topH - 1, rad);
     ctx.stroke();
 
-    // Corner titanium bolts on interior pillars
+    // Corner rivets
     if (!isBorder && tile >= 28) {
       const rx = tile * 0.21;
-      const ryTop = pad + tile * 0.15;
-      const ryBot = pad + topH - tile * 0.15;
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.42)';
+      const ryTop = topY + tile * 0.15;
+      const ryBot = topY + topH - tile * 0.15;
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.48)';
       const dots = [
-        [px + rx, py + ryTop],
-        [px + tile - rx, py + ryTop],
-        [px + rx, py + ryBot],
-        [px + tile - rx, py + ryBot]
+        [px + rx, ryTop],
+        [px + tile - rx, ryTop],
+        [px + rx, ryBot],
+        [px + tile - rx, ryBot]
       ];
       for (const [dx, dy] of dots) {
         ctx.beginPath();
@@ -783,108 +831,113 @@ export class BlastGridRenderer {
   }
 
   /**
-   * 2.5D Vibrant Ember-Gold Supply Crate (high contrast against slate floor & silver pillars!).
+   * 2.5D Vibrant Ember-Gold Destructible Crate with elevated top cap & glowing X-braces.
    */
   private drawCrate(ctx: CanvasRenderingContext2D, x: number, y: number, tile: number): void {
     const px = x * tile;
     const py = y * tile;
     const pad = Math.max(2, tile * 0.06);
+    const lift = tile * 0.08;
     const w = tile - pad * 2;
     const h = tile - pad * 2;
-    const lip = Math.max(4, tile * 0.17);
-    const topH = h - lip;
+    const lip = Math.max(5, tile * 0.22);
+    const topY = py + pad - lift;
+    const topH = h + lift - lip;
     const rad = Math.max(3, tile * 0.15);
 
-    // Extruded dark amber 3D front lip
+    // Extruded dark amber 3D front face
     ctx.fillStyle = '#7C2D12';
-    this.roundRect(ctx, px + pad, py + pad + 1, w, h, rad);
+    this.roundRect(ctx, px + pad, topY + 2, w, h + lift - 2, rad);
     ctx.fill();
 
-    // Bright top bevel body
-    const g = ctx.createLinearGradient(px + pad, py + pad, px + pad + w, py + pad + topH);
-    g.addColorStop(0, '#F59E0B');
-    g.addColorStop(0.55, '#D97706');
-    g.addColorStop(1, '#B45309');
+    // Subtle vertical slat lines on front face
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+    ctx.fillRect(px + pad + w * 0.33, topY + topH, 1.5, lip - 2);
+    ctx.fillRect(px + pad + w * 0.66, topY + topH, 1.5, lip - 2);
+
+    // Bright beveled top face
+    const g = ctx.createLinearGradient(px + pad, topY, px + pad + w, topY + topH);
+    g.addColorStop(0, '#FBBF24');
+    g.addColorStop(0.55, '#EA580C');
+    g.addColorStop(1, '#C2410C');
     ctx.fillStyle = g;
-    this.roundRect(ctx, px + pad, py + pad, w, topH, rad);
+    this.roundRect(ctx, px + pad, topY, w, topH, rad);
     ctx.fill();
 
-    // Recessed warm slatted inner well
+    // Recessed warm inner cargo bay
     const ip = pad + tile * 0.13;
     const iw = tile - ip * 2;
     const ih = Math.max(4, topH - tile * 0.22);
     ctx.fillStyle = '#78350F';
-    this.roundRect(ctx, px + ip, py + ip, iw, ih, Math.max(2, rad * 0.45));
+    this.roundRect(ctx, px + ip, topY + tile * 0.11, iw, ih, Math.max(2, rad * 0.45));
     ctx.fill();
 
-    // Crisp glowing amber cross-brace + center core diamond
-    ctx.strokeStyle = '#FCD34D';
+    // Glowing golden cross-brace
+    ctx.strokeStyle = '#FDE68A';
     ctx.lineWidth = Math.max(1.8, tile * 0.06);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(px + ip + 2, py + ip + 2);
-    ctx.lineTo(px + ip + iw - 2, py + ip + ih - 2);
-    ctx.moveTo(px + ip + iw - 2, py + ip + 2);
-    ctx.lineTo(px + ip + 2, py + ip + ih - 2);
+    ctx.moveTo(px + ip + 2.5, topY + tile * 0.11 + 2.5);
+    ctx.lineTo(px + ip + iw - 2.5, topY + tile * 0.11 + ih - 2.5);
+    ctx.moveTo(px + ip + iw - 2.5, topY + tile * 0.11 + 2.5);
+    ctx.lineTo(px + ip + 2.5, topY + tile * 0.11 + ih - 2.5);
     ctx.stroke();
 
-    // Specular golden highlight edge
-    ctx.strokeStyle = 'rgba(254, 243, 199, 0.58)';
+    // Specular golden rim
+    ctx.strokeStyle = 'rgba(254, 243, 199, 0.65)';
     ctx.lineWidth = 1;
-    this.roundRect(ctx, px + pad + 0.5, py + pad + 0.5, w - 1, topH - 1, rad);
+    this.roundRect(ctx, px + pad + 0.5, topY + 0.5, w - 1, topH - 1, rad);
     ctx.stroke();
   }
 
   /**
-   * 2.5D Heavy Sudden-Death Tungsten Crusher Block with Caution Stripes.
+   * 2.5D Heavy Sudden-Death Tungsten Crusher Block with High-Contrast Caution Chevrons.
    */
   private drawIronBlock(ctx: CanvasRenderingContext2D, x: number, y: number, tile: number): void {
     const px = x * tile;
     const py = y * tile;
     const pad = Math.max(1, tile * 0.035);
+    const lift = tile * 0.1;
     const w = tile - pad * 2;
     const h = tile - pad * 2;
-    const lip = Math.max(4, tile * 0.16);
-    const topH = h - lip;
+    const lip = Math.max(5, tile * 0.22);
+    const topY = py + pad - lift;
+    const topH = h + lift - lip;
 
-    // Extruded iron skirt
     ctx.fillStyle = '#09090B';
-    this.roundRect(ctx, px + pad, py + pad + 1, w, h, 4);
+    this.roundRect(ctx, px + pad, topY + 2, w, h + lift - 2, 4);
     ctx.fill();
 
-    // Forged dark-steel top plate
     ctx.save();
-    this.roundRect(ctx, px + pad, py + pad, w, topH, 4);
+    this.roundRect(ctx, px + pad, topY, w, topH, 4);
     ctx.fillStyle = '#27272A';
     ctx.fill();
     ctx.clip();
 
-    // High-contrast diagonal caution hazard stripes at corners
     ctx.fillStyle = '#EAB308';
     ctx.beginPath();
-    ctx.moveTo(px, py + tile * 0.28);
-    ctx.lineTo(px + tile * 0.28, py);
-    ctx.lineTo(px + tile * 0.44, py);
-    ctx.lineTo(px, py + tile * 0.44);
+    ctx.moveTo(px, topY + tile * 0.28);
+    ctx.lineTo(px + tile * 0.28, topY);
+    ctx.lineTo(px + tile * 0.45, topY);
+    ctx.lineTo(px, topY + tile * 0.45);
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(px + tile, py + topH - tile * 0.22);
-    ctx.lineTo(px + tile * 0.72, py + topH + pad);
-    ctx.lineTo(px + tile * 0.56, py + topH + pad);
-    ctx.lineTo(px + tile, py + topH - tile * 0.38);
+    ctx.moveTo(px + tile, topY + topH - tile * 0.22);
+    ctx.lineTo(px + tile * 0.72, topY + topH);
+    ctx.lineTo(px + tile * 0.55, topY + topH);
+    ctx.lineTo(px + tile, topY + topH - tile * 0.38);
     ctx.fill();
     ctx.restore();
 
-    // Molten crimson outline & inner bolted plate
-    ctx.strokeStyle = 'rgba(244, 63, 94, 0.52)';
-    ctx.lineWidth = 1.2;
-    this.roundRect(ctx, px + pad + 0.5, py + pad + 0.5, w - 1, topH - 1, 4);
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.58)';
+    ctx.lineWidth = 1.25;
+    this.roundRect(ctx, px + pad + 0.5, topY + 0.5, w - 1, topH - 1, 4);
     ctx.stroke();
 
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
     ctx.lineWidth = 1;
-    ctx.strokeRect(px + tile * 0.24, py + tile * 0.18, tile * 0.52, topH - tile * 0.32);
+    ctx.strokeRect(px + tile * 0.24, topY + tile * 0.16, tile * 0.52, Math.max(4, topH - tile * 0.32));
   }
 
   private drawFallingWarnings(ctx: CanvasRenderingContext2D, state: RenderState, tile: number): void {
@@ -898,12 +951,11 @@ export class BlastGridRenderer {
       ctx.fillStyle = `rgba(244, 63, 94, ${0.16 + p * 0.32})`;
       ctx.fillRect(px + 2, py + 2, tile - 4, tile - 4);
 
-      ctx.strokeStyle = `rgba(250, 204, 21, ${0.62 + pulse * 0.38})`;
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.65 + pulse * 0.35})`;
       ctx.lineWidth = Math.max(1.8, tile * 0.065);
       const inset = tile * (0.34 - p * 0.27);
       ctx.strokeRect(px + inset, py + inset, tile - inset * 2, tile - inset * 2);
 
-      // Center warning X
       ctx.beginPath();
       ctx.moveTo(px + tile * 0.3, py + tile * 0.3);
       ctx.lineTo(px + tile * 0.7, py + tile * 0.7);
@@ -927,15 +979,12 @@ export class BlastGridRenderer {
     }
   }
 
-  /**
-   * High-contrast floating holo-tile power-up with vector glyph AND legible bottom micro-label.
-   */
   private drawPowerUp(ctx: CanvasRenderingContext2D, pu: PowerUpEntity, tile: number): void {
     const info = POWERUP_INFO[pu.type];
     const cx = (pu.x + 0.5) * tile;
     const bob = Math.sin(this.time * 4.4 + pu.id) * tile * 0.055;
     const cy = (pu.y + 0.5) * tile + bob;
-    const s = tile * 0.38;
+    const s = tile * 0.39;
 
     const pop = Math.min(1, pu.age / 0.16);
     const scale = pop < 1 ? 0.4 + Math.sin(pop * Math.PI * 0.65) * 0.74 : 1;
@@ -944,26 +993,23 @@ export class BlastGridRenderer {
     ctx.translate(cx, cy);
     ctx.scale(scale, scale);
 
-    // Rotating subtle aura ring
     ctx.save();
     ctx.rotate(this.time * 1.4 + pu.id);
-    ctx.strokeStyle = this.hexWithAlpha(info.color, 0.38);
+    ctx.strokeStyle = this.hexWithAlpha(info.color, 0.42);
     ctx.lineWidth = Math.max(1.5, tile * 0.045);
     ctx.setLineDash([s * 0.6, s * 0.45]);
     ctx.beginPath();
-    ctx.arc(0, 0, s * 1.2, 0, Math.PI * 2);
+    ctx.arc(0, 0, s * 1.22, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
-    // Soft radial glow
-    ctx.fillStyle = this.hexWithAlpha(info.color, 0.24);
+    ctx.fillStyle = this.hexWithAlpha(info.color, 0.25);
     ctx.beginPath();
     ctx.arc(0, 0, s * 1.18, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crisp dark-outlined holo-badge
     ctx.fillStyle = info.bg;
-    ctx.strokeStyle = '#070910';
+    ctx.strokeStyle = '#06080F';
     ctx.lineWidth = Math.max(3, tile * 0.09);
     this.roundRect(ctx, -s, -s, s * 2, s * 2, s * 0.44);
     ctx.stroke();
@@ -974,11 +1020,10 @@ export class BlastGridRenderer {
     this.roundRect(ctx, -s, -s, s * 2, s * 2, s * 0.44);
     ctx.stroke();
 
-    // Vector Icon (shifted slightly up when micro-label fits)
-    const hasLabel = tile >= 34;
+    const hasLabel = tile >= 32;
     ctx.save();
-    if (hasLabel) ctx.translate(0, -s * 0.14);
-    const is = hasLabel ? s * 0.8 : s;
+    if (hasLabel) ctx.translate(0, -s * 0.15);
+    const is = hasLabel ? s * 0.78 : s;
 
     ctx.fillStyle = info.color;
     ctx.strokeStyle = info.color;
@@ -1075,7 +1120,6 @@ export class BlastGridRenderer {
     }
     ctx.restore();
 
-    // Legible micro-label pill on bottom rim
     if (hasLabel) {
       const fSize = Math.max(7, Math.min(10, Math.floor(tile * 0.2)));
       ctx.font = `800 ${fSize}px 'JetBrains Mono', monospace`;
@@ -1095,21 +1139,19 @@ export class BlastGridRenderer {
     let zLift = 0;
     if (b.flying) {
       const p = Math.max(0, Math.min(1, b.flyTimer / Math.max(0.01, b.flyDuration)));
-      zLift = Math.sin(p * Math.PI) * b.flyHeight * tile * 0.64;
+      zLift = Math.sin(p * Math.PI) * b.flyHeight * tile * 0.65;
     }
 
-    // Contact shadow
     const shadowScale = b.flying ? Math.max(0.42, 1 - zLift / (tile * 2.8)) : 1;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy + tile * 0.27, tile * 0.34 * shadowScale, tile * 0.15 * shadowScale, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + tile * 0.28, tile * 0.36 * shadowScale, tile * 0.15 * shadowScale, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Ghost landing warning reticle while mid-air
     if (b.flying && b.isGhost) {
       const p = Math.min(1, b.flyTimer / Math.max(0.01, b.flyDuration));
       ctx.save();
-      ctx.strokeStyle = `rgba(192, 132, 252, ${0.5 + 0.4 * Math.sin(this.time * 16)})`;
+      ctx.strokeStyle = `rgba(192, 132, 252, ${0.55 + 0.4 * Math.sin(this.time * 16)})`;
       ctx.lineWidth = Math.max(1.8, tile * 0.055);
       ctx.beginPath();
       ctx.arc(b.flyTargetX * tile, b.flyTargetY * tile, tile * (0.45 - p * 0.14), 0, Math.PI * 2);
@@ -1117,29 +1159,31 @@ export class BlastGridRenderer {
       ctx.restore();
     }
 
+    // Juicy arcade squash-and-stretch breathing that speeds up before detonation!
     const urgency = b.remote ? 0 : Math.max(0, 1 - b.fuse / Math.max(0.1, b.maxFuse));
-    const pulseFreq = 6 + urgency * 22;
-    const pulse = 1 + Math.sin(this.time * pulseFreq) * (0.045 + urgency * 0.1);
-    const r = tile * 0.36 * pulse;
+    const pulseFreq = 6.5 + urgency * 22;
+    const osc = Math.sin(this.time * pulseFreq);
+    const stretch = 0.045 + urgency * 0.11;
+    const sx = 1 + osc * stretch;
+    const sy = 1 - osc * stretch * 0.72;
+    const r = tile * 0.37;
 
     ctx.save();
     ctx.translate(cx, cy - zLift);
+    ctx.scale(sx, sy);
 
-    // Kicked slide motion blur
     if (!b.flying && (Math.abs(b.vx) > 0.1 || Math.abs(b.vy) > 0.1)) {
-      ctx.fillStyle = 'rgba(34, 211, 238, 0.32)';
+      ctx.fillStyle = 'rgba(34, 211, 238, 0.34)';
       ctx.beginPath();
       ctx.arc(-Math.sign(b.vx) * tile * 0.28, -Math.sign(b.vy) * tile * 0.28, r * 0.86, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Thick dark arcade ink outline
     ctx.fillStyle = '#05070D';
     ctx.beginPath();
-    ctx.arc(0, 0, r + Math.max(1.5, tile * 0.05), 0, Math.PI * 2);
+    ctx.arc(0, 0, r + Math.max(1.8, tile * 0.055), 0, Math.PI * 2);
     ctx.fill();
 
-    // Glossy 3D sphere gradient
     const bodyGrad = ctx.createRadialGradient(-r * 0.32, -r * 0.36, r * 0.1, 0, 0, r * 1.1);
     if (b.isGhost) {
       bodyGrad.addColorStop(0, '#F3E8FF');
@@ -1160,13 +1204,13 @@ export class BlastGridRenderer {
     ctx.arc(0, 0, r, 0, Math.PI * 2);
     ctx.fill();
 
-    // Crescent specular glass gleam
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.38)';
+    // Crescent glass reflection
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
     ctx.beginPath();
     ctx.ellipse(-r * 0.32, -r * 0.32, r * 0.28, r * 0.15, -Math.PI / 4, 0, Math.PI * 2);
     ctx.fill();
 
-    // Glowing fuse timer ring
+    // Fuse countdown arc
     const ringColor = b.isGhost ? '#E879F9' : b.remote ? '#D946EF' : urgency > 0.66 ? '#F43F5E' : '#FB923C';
     ctx.strokeStyle = ringColor;
     ctx.lineWidth = Math.max(2.2, tile * 0.068);
@@ -1180,7 +1224,6 @@ export class BlastGridRenderer {
     this.roundRect(ctx, -r * 0.24, -r * 1.04, r * 0.48, r * 0.24, r * 0.08);
     ctx.fill();
 
-    // Fuse wick OR Remote antenna
     if (b.remote) {
       ctx.strokeStyle = '#CBD5E1';
       ctx.lineWidth = Math.max(2, tile * 0.055);
@@ -1199,18 +1242,17 @@ export class BlastGridRenderer {
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(r * 0.05, -r * 0.96);
-      ctx.quadraticCurveTo(r * 0.48, -r * 1.42, r * 0.7, -r * 1.12);
+      ctx.quadraticCurveTo(r * 0.48, -r * 1.42, r * 0.72, -r * 1.12);
       ctx.stroke();
 
-      // Starburst spark tip
-      const sparkR = tile * (0.11 + 0.055 * Math.sin(this.time * 38));
+      const sparkR = tile * (0.12 + 0.055 * Math.sin(this.time * 38));
       ctx.fillStyle = '#FEF08A';
       ctx.beginPath();
-      ctx.arc(r * 0.7, -r * 1.12, sparkR, 0, Math.PI * 2);
+      ctx.arc(r * 0.72, -r * 1.12, sparkR, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#FFFFFF';
       ctx.beginPath();
-      ctx.arc(r * 0.7, -r * 1.12, sparkR * 0.48, 0, Math.PI * 2);
+      ctx.arc(r * 0.72, -r * 1.12, sparkR * 0.48, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -1221,8 +1263,8 @@ export class BlastGridRenderer {
     ctx.save();
     for (const f of flames) {
       const life = Math.max(0, f.timer / Math.max(0.01, f.maxTimer));
-      const wobble = 1 + 0.08 * Math.sin(this.time * 34 + f.x * 2 + f.y * 3);
-      const thickness = tile * (0.38 + 0.44 * Math.sin(Math.min(1, life * 1.2) * Math.PI * 0.5)) * wobble;
+      const wobble = 1 + 0.09 * Math.sin(this.time * 36 + f.x * 2 + f.y * 3);
+      const thickness = tile * (0.4 + 0.44 * Math.sin(Math.min(1, life * 1.2) * Math.PI * 0.5)) * wobble;
       const cx = (f.x + 0.5) * tile;
       const cy = (f.y + 0.5) * tile;
 
@@ -1234,7 +1276,7 @@ export class BlastGridRenderer {
         ctx.fillStyle = color;
         const w = thickness * scale;
         if (f.axis === 'center') {
-          const r = tile * 0.5 * scale * (0.86 + life * 0.2);
+          const r = tile * 0.52 * scale * (0.86 + life * 0.2);
           ctx.beginPath();
           ctx.arc(cx, cy, r, 0, Math.PI * 2);
           ctx.fill();
@@ -1260,7 +1302,7 @@ export class BlastGridRenderer {
   }
 
   /**
-   * Iconic, chunky 2.5D arcade Bomberman sprite with ink outline, colored bobble antenna & expressive visor!
+   * Iconic chunky 2.5D Bomberman character with swinging gloved hands, glossy helmet, bouncing antenna & expressive visor!
    */
   private drawPlayer(
     ctx: CanvasRenderingContext2D,
@@ -1271,10 +1313,10 @@ export class BlastGridRenderer {
   ): void {
     const cx = p.x * tile;
     const cy = p.y * tile;
-    const r = tile * 0.38;
+    const r = tile * 0.39;
     const moving = Math.hypot(p.vx, p.vy) > 0.25;
     const bob = moving
-      ? Math.abs(Math.sin(p.walkPhase)) * tile * 0.095
+      ? Math.abs(Math.sin(p.walkPhase)) * tile * 0.1
       : Math.sin(this.time * 4.2 + p.idx) * tile * 0.03;
 
     ctx.save();
@@ -1283,42 +1325,49 @@ export class BlastGridRenderer {
       ctx.globalAlpha = 0.55;
     }
 
-    // Contact drop shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    // Contact shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
     ctx.beginPath();
-    ctx.ellipse(cx, cy + tile * 0.28, r * 0.96, r * 0.44, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + tile * 0.28, r * 0.98, r * 0.44, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Local Player unmistakable pulsing floor beacon ring
+    // Local Player crisp pulsing floor ring
     if (isSelf) {
-      const pulse = 0.65 + 0.3 * Math.sin(this.time * 5.6);
+      const pulse = 0.68 + 0.28 * Math.sin(this.time * 5.6);
       ctx.strokeStyle = `rgba(255, 255, 255, ${pulse})`;
       ctx.lineWidth = Math.max(2, tile * 0.06);
       ctx.beginPath();
-      ctx.ellipse(cx, cy + tile * 0.25, r * 1.24, r * 0.56, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy + tile * 0.25, r * 1.26, r * 0.58, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     ctx.translate(cx, cy - bob);
 
-    // Team under-aura
     if (p.team !== 'FFA') {
-      ctx.fillStyle = p.team === 'A' ? 'rgba(56, 189, 248, 0.24)' : 'rgba(251, 113, 133, 0.24)';
+      ctx.fillStyle = p.team === 'A' ? 'rgba(56, 189, 248, 0.25)' : 'rgba(251, 113, 133, 0.25)';
       ctx.beginPath();
-      ctx.arc(0, 0, r * 1.22, 0, Math.PI * 2);
+      ctx.arc(0, 0, r * 1.24, 0, Math.PI * 2);
       ctx.fill();
     }
 
     const inkW = Math.max(2, tile * 0.065);
+    const stride = moving ? Math.sin(p.walkPhase) * r * 0.36 : 0;
 
     // Swinging boots
-    const stride = moving ? Math.sin(p.walkPhase) * r * 0.36 : 0;
     ctx.fillStyle = '#0F172A';
     ctx.strokeStyle = '#05070D';
-    ctx.lineWidth = inkW * 0.8;
+    ctx.lineWidth = inkW * 0.85;
     ctx.beginPath();
     ctx.ellipse(-r * 0.38, r * 0.62 + stride * 0.35, r * 0.28, r * 0.19, 0, 0, Math.PI * 2);
     ctx.ellipse(r * 0.38, r * 0.62 - stride * 0.35, r * 0.28, r * 0.19, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Swinging gloved hands
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(-r * 0.82, r * 0.24 - stride * 0.28, r * 0.22, 0, Math.PI * 2);
+    ctx.arc(r * 0.82, r * 0.24 + stride * 0.28, r * 0.22, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
@@ -1326,7 +1375,7 @@ export class BlastGridRenderer {
     ctx.fillStyle = p.color;
     ctx.strokeStyle = '#05070D';
     ctx.lineWidth = inkW;
-    this.roundRect(ctx, -r * 0.78, -r * 0.12, r * 1.56, r * 0.82, r * 0.4);
+    this.roundRect(ctx, -r * 0.74, -r * 0.12, r * 1.48, r * 0.8, r * 0.38);
     ctx.fill();
     ctx.stroke();
 
@@ -1336,19 +1385,19 @@ export class BlastGridRenderer {
     ctx.fill();
 
     // Bouncing Helmet Antenna + Colored Bobble
-    const antSway = moving ? Math.sin(p.walkPhase) * r * 0.18 : Math.sin(this.time * 3 + p.idx) * r * 0.08;
+    const antSway = moving ? Math.sin(p.walkPhase) * r * 0.2 : Math.sin(this.time * 3 + p.idx) * r * 0.08;
     ctx.strokeStyle = '#05070D';
     ctx.lineWidth = Math.max(2.2, tile * 0.07);
     ctx.beginPath();
     ctx.moveTo(0, -r * 0.92);
-    ctx.lineTo(antSway, -r * 1.28);
+    ctx.lineTo(antSway, -r * 1.3);
     ctx.stroke();
 
     ctx.fillStyle = p.color;
     ctx.strokeStyle = '#05070D';
     ctx.lineWidth = inkW * 0.8;
     ctx.beginPath();
-    ctx.arc(antSway, -r * 1.32, r * 0.22, 0, Math.PI * 2);
+    ctx.arc(antSway, -r * 1.34, r * 0.23, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
@@ -1371,7 +1420,7 @@ export class BlastGridRenderer {
     ctx.ellipse(0, -r * 0.72, r * 0.36, r * 0.18, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Facing Visor & Expressive Blinking/Panic Eyes
+    // Facing Visor & Expressive Eyes
     const vx = p.dir === 1 ? r * 0.26 : p.dir === 3 ? -r * 0.26 : 0;
     const vy = p.dir === 0 ? -r * 0.56 : p.dir === 2 ? -r * 0.08 : -r * 0.2;
     if (p.dir !== 0) {
@@ -1394,13 +1443,11 @@ export class BlastGridRenderer {
         ctx.fill();
       }
     } else {
-      // Back jetpack detail when facing up
       ctx.fillStyle = '#1E293B';
       this.roundRect(ctx, -r * 0.36, -r * 0.12, r * 0.72, r * 0.5, r * 0.15);
       ctx.fill();
     }
 
-    // Stun Stars
     if (p.stunTimer > 0) {
       for (let i = 0; i < 3; i++) {
         const a = this.time * 9 + (i * Math.PI * 2) / 3;
@@ -1411,20 +1458,18 @@ export class BlastGridRenderer {
       }
     }
 
-    // Shield Vest Energy Bubble
     if (p.hasShield) {
       ctx.save();
       ctx.strokeStyle = `rgba(52, 211, 153, ${0.7 + 0.25 * Math.sin(this.time * 6)})`;
       ctx.fillStyle = 'rgba(52, 211, 153, 0.16)';
       ctx.lineWidth = Math.max(2, tile * 0.058);
       ctx.beginPath();
-      ctx.arc(0, -r * 0.06, r * 1.28, 0, Math.PI * 2);
+      ctx.arc(0, -r * 0.06, r * 1.3, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Skull Curse Swirl Ring
     if (p.curse !== 'none') {
       ctx.save();
       ctx.strokeStyle = `rgba(244, 63, 94, ${0.65 + 0.35 * Math.sin(this.time * 12)})`;
@@ -1432,20 +1477,21 @@ export class BlastGridRenderer {
       ctx.setLineDash([r * 0.45, r * 0.32]);
       ctx.lineDashOffset = -this.time * 26;
       ctx.beginPath();
-      ctx.arc(0, -r * 0.08, r * 1.2, 0, Math.PI * 2);
+      ctx.arc(0, -r * 0.08, r * 1.22, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
 
-    // Compact Crisp Nameplate / Curse Pill
+    // Crisp floating tag (with subtle bouncing pointer for YOU)
     if (tile >= 24) {
-      const label = p.curse !== 'none' ? CURSE_LABELS[p.curse] : isSelf ? 'YOU' : p.name.slice(0, 9);
+      const label = p.curse !== 'none' ? CURSE_LABELS[p.curse] : isSelf ? '▼ YOU' : p.name.slice(0, 9);
       const fontSize = Math.max(9, Math.min(12, Math.floor(tile * 0.22)));
       ctx.font = `800 ${fontSize}px 'JetBrains Mono', monospace`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      const labelY = -r * 1.56;
+      const selfHover = isSelf ? Math.sin(this.time * 6) * 2.5 : 0;
+      const labelY = -r * 1.6 + selfHover;
       const metrics = ctx.measureText(label);
       const pw = metrics.width + 10;
       const ph = fontSize + 5;
@@ -1453,13 +1499,13 @@ export class BlastGridRenderer {
         p.curse !== 'none'
           ? 'rgba(159, 18, 57, 0.94)'
           : isSelf
-            ? 'rgba(14, 116, 144, 0.92)'
+            ? 'rgba(14, 116, 144, 0.94)'
             : 'rgba(9, 12, 22, 0.8)';
       ctx.strokeStyle =
         p.curse !== 'none'
           ? 'rgba(253, 164, 175, 0.65)'
           : isSelf
-            ? 'rgba(103, 232, 249, 0.7)'
+            ? 'rgba(103, 232, 249, 0.78)'
             : 'rgba(255, 255, 255, 0.14)';
       ctx.lineWidth = 1;
       this.roundRect(ctx, -pw / 2, labelY - ph, pw, ph, 5);
