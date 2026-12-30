@@ -177,7 +177,7 @@ export const UpdatesNetworkView: React.FC<UpdatesNetworkViewProps> = ({
                       )}
                     </div>
                     <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--ink-3)', marginTop: 3 }}>
-                      {peer.ip}:{peer.updatePort} • {peer.depsCompatible ? 'Hot-Delta Compatible (Zero-UAC)' : 'Deps Changed (Setup Needed)'}
+                      {peer.ip}:{peer.updatePort} • {peer.depsCompatible ? 'Hot-Delta Compatible (Zero-UAC)' : 'Deps Changed (New Standalone .exe Needed)'}
                     </div>
                   </div>
 
@@ -238,7 +238,7 @@ export const UpdatesNetworkView: React.FC<UpdatesNetworkViewProps> = ({
                   <span className="ver-pill">
                     {githubResult.updateMode === 'hot-delta'
                       ? `Hot-Delta • ${githubResult.changedFilesCount} files • ${fmtKb(githubResult.changedBytes)}`
-                      : 'Full Setup Installer'}
+                      : 'Full Standalone App (.exe)'}
                   </span>
                 </div>
                 {githubResult.releaseNotes && (
@@ -255,7 +255,7 @@ export const UpdatesNetworkView: React.FC<UpdatesNetworkViewProps> = ({
                   <Download size={15} />
                   {githubResult.updateMode === 'hot-delta'
                     ? 'Install Hot-Delta (<2s, Zero-UAC)'
-                    : 'Download & Run Setup Installer'}
+                    : 'Download & Launch Standalone .exe'}
                 </button>
               </div>
             ) : (

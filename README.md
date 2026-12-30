@@ -10,7 +10,8 @@
   - All 12 chosen games are pre-registered with modes, settings schemas, animated art banners, and full implementation prompts under `assets/game-prompts/`.
   - Accepts brand-new games anytime via **Import Game Pack (`.zip`)** into `%LOCALAPPDATA%\LANForge\games\` using a simple `lanforge-game.json` manifest + sandboxed `lanforge-game://` multiplayer bridge.
 - **Zero-UAC Hot-Delta + Peer-to-Peer LAN Updates:**
-  - **GitHub Releases Upstream:** Ships `LANForge-Setup-<version>.exe`, `delta-manifest.json`, and `lanforge-hot-patch.zip` on every release. Pure UI/game/logic releases patch only changed files (~300–700 KB, `<2s`, no UAC, automatic rollback).
+  - **Standalone Portable App (`LANForge-<version>.exe`):** No installation wizard required—just download and double-click to run directly on any Windows PC.
+  - **GitHub Releases Upstream:** Ships `LANForge-<version>.exe`, `delta-manifest.json`, and `lanforge-hot-patch.zip` on every release. Feature/game releases patch only changed files (~300 KB, `<2s`, no UAC, automatic rollback).
   - **Wi-Fi Peer-to-Peer Sync:** Every running LANForge PC serves its verified delta manifest and hot-patch zip over local HTTP so peers on Wi-Fi can update directly from whoever already has the latest version.
 
 ## 12 Selected Game Blueprints & Prompts

@@ -337,7 +337,7 @@ export class DualSourceUpdater {
         changedBytes: diff.changedBytes,
         releaseNotes: depsMatch
           ? `Instant Zero-UAC Hot-Delta directly from ${peerName} over local Wi-Fi (${diff.changedFiles.length} changed files).`
-          : `${peerName} has newer native runtime dependencies. Use GitHub Setup Installer for this major upgrade.`
+          : `${peerName} has newer native runtime dependencies. Download the latest standalone LANForge.exe from GitHub for this major upgrade.`
       };
     } catch (err) {
       return {
@@ -438,8 +438,14 @@ export class DualSourceUpdater {
           });
 
           // Give UI 450ms to show 100% completion then relaunch into app-live
+          // On electron-builder portable .exe, relaunch the real PORTABLE_EXECUTABLE_FILE
           setTimeout(() => {
-            app.relaunch();
+            const portableExe = process.env.PORTABLE_EXECUTABLE_FILE;
+            if (portableExe && fs.existsSync(portableExe)) {
+              app.relaunch({ execPath: portableExe });
+            } else {
+              app.relaunch();
+            }
             app.exit(0);
           }, 450);
 
@@ -453,10 +459,11 @@ export class DualSourceUpdater {
         }
       }
 
-      // PATH B: Full Installer Fallback (when depsHash changed or hot-delta unavailable)
+      // PATH B: Full Standalone Portable App Fallback (when depsHash changed or hot-delta unavailable)
       if (target.installerUrl) {
-        const cacheDir = getUpdateCacheDir();
-        const exePath = path.join(cacheDir, `LANForge-Setup-${target.latestVersion}.exe`);
+        const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+        const targetDir = portableDir && fs.existsSync(portableDir) ? portableDir : getUpdateCacheDir();
+        const exePath = path.join(targetDir, `LANForge-${target.latestVersion}.exe`);
         await downloadFileAtomic({
           url: target.installerUrl,
           destFinalPath: exePath,
@@ -470,7 +477,7 @@ export class DualSourceUpdater {
               totalBytes: total,
               speedBytesPerSec: speed,
               etaSeconds: eta,
-              message: `Downloading full setup installer v${target.latestVersion}...`
+              message: `Downloading standalone LANForge v${target.latestVersion}...`
             });
           }
         });
@@ -482,7 +489,7 @@ export class DualSourceUpdater {
           totalBytes: target.changedBytes,
           speedBytesPerSec: 0,
           etaSeconds: 0,
-          message: 'Launching verified Windows installer...'
+          message: `Launching standalone LANForge-${target.latestVersion}.exe...`
         });
 
         const child = spawn(exePath, [], { detached: true, stdio: 'ignore' });
@@ -493,8 +500,8 @@ export class DualSourceUpdater {
 
       throw new Error(
         target.source === 'peer'
-          ? 'Peer has incompatible native dependencies (depsHash mismatch). Please run the GitHub Setup Installer.'
-          : 'No compatible hot-delta or setup.exe asset found on this release.'
+          ? 'Peer has incompatible native dependencies (depsHash mismatch). Download the latest standalone LANForge.exe from GitHub.'
+          : 'No compatible hot-delta or standalone .exe asset found on this release.'
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

@@ -41,8 +41,8 @@ jobs:
           npm run test:hot-updater
           npm run test:lan
 
-      - name: Build Windows NSIS Setup Installer
-        run: npx electron-builder --win nsis --publish never
+      - name: Build Standalone Windows Portable App (.exe)
+        run: npx electron-builder --win portable --publish never
 
       - name: Resolve release tag and verify all 3 release assets
         id: meta
@@ -61,23 +61,23 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          $setup = "release/LANForge-Setup-$ver.exe"
+          $exe = "release/LANForge-$ver.exe"
           $manifest = "release/delta-manifest.json"
           $patch = "release/lanforge-hot-patch.zip"
-          foreach ($f in @($setup, $manifest, $patch)) {
+          foreach ($f in @($exe, $manifest, $patch)) {
             if (!(Test-Path $f)) { throw "Missing required release artifact: $f" }
           }
-          Get-Item $setup, $manifest, $patch | Select-Object Name, Length
+          Get-Item $exe, $manifest, $patch | Select-Object Name, Length
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: LANForge ${{ steps.meta.outputs.tag }}
+          name: LANForge ${{ steps.meta.outputs.tag }} (Standalone)
           generate_release_notes: true
           draft: false
           prerelease: false
           files: |
-            release/LANForge-Setup-${{ steps.meta.outputs.version }}.exe
+            release/LANForge-${{ steps.meta.outputs.version }}.exe
             release/delta-manifest.json
             release/lanforge-hot-patch.zip

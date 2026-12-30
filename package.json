@@ -1,7 +1,7 @@
 {
   "name": "lanforge",
   "productName": "LANForge",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Multi-Game Same-Wi-Fi LAN Party Hub with Zero-UAC Hot-Delta & Peer-to-Peer LAN Updates",
   "author": "DALI951",
   "license": "MIT",
@@ -20,7 +20,7 @@
     "test:hot-updater": "node scripts/test-hot-updater.mjs",
     "test:lan": "node scripts/test-lan-multi-host.mjs",
     "icon:build": "node scripts/build-icons.mjs",
-    "dist:win": "npm run build && electron-builder --win nsis --publish never && npm run build:hot-patch"
+    "dist:win": "npm run build && electron-builder --win portable --publish never && npm run build:hot-patch"
   },
   "dependencies": {
     "adm-zip": "^0.5.16",
@@ -64,22 +64,17 @@
     "win": {
       "target": [
         {
-          "target": "nsis",
+          "target": "portable",
           "arch": [
             "x64"
           ]
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "LANForge-Setup-${version}.exe"
+      "artifactName": "LANForge-${version}.exe"
     },
-    "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true,
-      "deleteAppDataOnUninstall": false,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "LANForge"
+    "portable": {
+      "artifactName": "LANForge-${version}.exe"
     }
   }
 }
