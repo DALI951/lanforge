@@ -46,17 +46,17 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
           <div className="dialog-head">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               {progress.phase === 'restarting' || progress.phase === 'launching-standalone' ? (
-                <CheckCircle2 size={20} color="#86EFAC" />
+                <CheckCircle2 size={20} color="var(--accent-ok)" />
               ) : progress.phase === 'error' ? (
-                <RefreshCw size={20} color="#FDA4AF" />
+                <RefreshCw size={20} color="var(--accent-hot)" />
               ) : (
-                <Zap size={20} color="#F59E0B" />
+                <Zap size={20} color="var(--accent)" />
               )}
               <div>
-                <h1 id="update-modal-title" className="h2" style={{ fontSize: '1.06rem' }}>
-                  {progress.source === 'github' ? 'Updating LANForge' : 'Updating Over Wi-Fi'}
+                <h1 id="update-modal-title" className="h2" style={{ fontSize: '1.05rem' }}>
+                  {progress.source === 'github' ? 'Updating LANForge' : 'Syncing Over Wi-Fi'}
                 </h1>
-                <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
+                <div style={{ fontSize: '0.73rem', color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
                   {progress.sourceLabel}
                 </div>
               </div>
@@ -69,7 +69,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
           </div>
 
           <div className="dialog-body">
-            <div style={{ fontSize: '0.9rem', color: 'var(--ink-1)' }}>{progress.message}</div>
+            <div style={{ fontSize: '0.88rem', color: 'var(--ink-1)' }}>{progress.message}</div>
 
             <div
               className="progress-track"
@@ -87,7 +87,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
                 display: 'flex',
                 justifyContent: 'space-between',
                 fontFamily: 'var(--font-mono)',
-                fontSize: '0.76rem',
+                fontSize: '0.74rem',
                 color: 'var(--ink-2)'
               }}
             >

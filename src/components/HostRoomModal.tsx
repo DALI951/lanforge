@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Play, X } from 'lucide-react';
 import type { GameDefinition } from '@shared/types';
+import { GameArtCanvas } from '@/components/GameArtCanvas';
 
 interface HostRoomModalProps {
   open: boolean;
@@ -97,10 +98,8 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
     >
       <div className="dialog-head">
         <div>
-          <h1 id="host-room-title" className="h2">Host a Wi-Fi LAN Room</h1>
-          <div className="muted" style={{ fontSize: '0.8rem' }}>
-            Broadcasts automatically on your local Wi-Fi (1–10 players, unlimited hosts)
-          </div>
+          <div className="kicker" style={{ marginBottom: 2 }}>NEW WI-FI LOBBY</div>
+          <h1 id="host-room-title" className="h2">Host a LAN Room</h1>
         </div>
         <button type="button" className="win-btn" onClick={onClose} aria-label="Close">
           <X size={16} />
@@ -109,6 +108,48 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
 
       <form onSubmit={handleSubmit}>
         <div className="dialog-body">
+          {/* Live Selected Game Preview Strip */}
+          {selectedGame && open && (
+            <div
+              style={{
+                position: 'relative',
+                height: 110,
+                borderRadius: 'var(--r-lg)',
+                overflow: 'hidden',
+                border: '1px solid var(--border-subtle)',
+                background: '#0A0B0E'
+              }}
+            >
+              <GameArtCanvas
+                rendererKey={selectedGame.rendererKey}
+                accent={selectedGame.accent}
+                accent2={selectedGame.accent2}
+              />
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'linear-gradient(95deg, rgba(10,11,14,0.92) 0%, rgba(10,11,14,0.58) 65%, rgba(10,11,14,0.75) 100%)',
+                  padding: '14px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  justifyContent: 'flex-end',
+                  gap: 3
+                }}
+              >
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.67rem', fontWeight: 700, color: selectedGame.accent }}>
+                  #{selectedGame.code} • {selectedGame.categoryLabel.toUpperCase()} • {selectedGame.minPlayers}–{selectedGame.maxPlayers}P
+                </span>
+                <strong style={{ fontFamily: 'var(--font-display)', fontSize: '1.15rem', letterSpacing: '-0.015em' }}>
+                  {selectedGame.title}
+                </strong>
+                <span style={{ fontSize: '0.76rem', color: 'var(--ink-2)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {selectedGame.pitch}
+                </span>
+              </div>
+            </div>
+          )}
+
           <label className="field">
             <span className="field-label">Room Name</span>
             <input
@@ -116,13 +157,13 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
               value={roomName}
               maxLength={32}
               onChange={(e) => setRoomName(e.target.value)}
-              placeholder="e.g. Living Room LAN Party"
+              placeholder="e.g. Friday Night LAN"
               required
             />
           </label>
 
           <label className="field">
-            <span className="field-label">Choose Game</span>
+            <span className="field-label">Choose Game ({games.length} Available)</span>
             <select
               className="select"
               value={gameId}
@@ -130,7 +171,10 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
                 const nextId = e.target.value;
                 setGameId(nextId);
                 const g = games.find((item) => item.id === nextId);
-                if (g) setMode(g.defaultMode);
+                if (g) {
+                  setMode(g.defaultMode);
+                  setMaxPlayers(g.maxPlayers);
+                }
               }}
             >
               {games.map((g) => (
@@ -142,7 +186,7 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
           </label>
 
           {selectedGame && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 122px', gap: 12 }}>
               <label className="field">
                 <span className="field-label">Game Mode</span>
                 <select className="select" value={mode} onChange={(e) => setMode(e.target.value)}>
@@ -153,7 +197,7 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
               </label>
 
               <label className="field">
-                <span className="field-label">Max Players</span>
+                <span className="field-label">Max Slots</span>
                 <input
                   className="input tabular"
                   type="number"
@@ -163,21 +207,6 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
                   onChange={(e) => setMaxPlayers(Math.max(1, Math.min(10, Number(e.target.value) || 10)))}
                 />
               </label>
-            </div>
-          )}
-
-          {selectedGame && (
-            <div
-              style={{
-                background: 'rgba(56, 189, 248, 0.08)',
-                border: '1px solid rgba(56, 189, 248, 0.24)',
-                borderRadius: 'var(--r-md)',
-                padding: '10px 12px',
-                fontSize: '0.82rem',
-                color: 'var(--ink-2)'
-              }}
-            >
-              <strong style={{ color: 'var(--ink-1)' }}>{selectedGame.title}:</strong> {selectedGame.pitch}
             </div>
           )}
         </div>

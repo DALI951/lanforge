@@ -47,6 +47,25 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
     if (!open && dlg.open) dlg.close();
   }, [open]);
 
+  // Modern Web Guidance light-dismiss fallback when closedby is unsupported
+  useEffect(() => {
+    const dlg = dlgRef.current;
+    if (!dlg || 'closedBy' in HTMLDialogElement.prototype) return;
+    let downOutside = false;
+    const isOut = (e: PointerEvent) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    const onDown = (e: PointerEvent) => { downOutside = isOut(e); };
+    const onUp = (e: PointerEvent) => { if (downOutside && isOut(e)) onClose(); };
+    dlg.addEventListener('pointerdown', onDown);
+    dlg.addEventListener('pointerup', onUp);
+    return () => {
+      dlg.removeEventListener('pointerdown', onDown);
+      dlg.removeEventListener('pointerup', onUp);
+    };
+  }, [onClose]);
+
   const execute = (action: CommandAction | undefined) => {
     if (!action) return;
     onClose();
@@ -66,7 +85,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
     >
       <div className="dialog-head" style={{ padding: '12px 16px' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-          <Search size={16} color="#8898B6" />
+          <Search size={16} color="var(--accent)" />
           <input
             ref={inputRef}
             value={query}
@@ -83,14 +102,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
                 execute(filtered[selectedIdx]);
               }
             }}
-            placeholder="Jump to game, host room, check updates, or open prompt..."
+            placeholder="Search games, host a room, or open settings..."
             style={{
               width: '100%',
               background: 'transparent',
               border: 0,
               outline: 'none',
               color: 'var(--ink-1)',
-              fontSize: '0.92rem'
+              fontSize: '0.9rem'
             }}
           />
         </div>
@@ -99,9 +118,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
         </button>
       </div>
 
-      <div style={{ maxHeight: 380, overflowY: 'auto', padding: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <div className="cmd-list">
         {filtered.length === 0 ? (
-          <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: '0.86rem' }}>
+          <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: '0.84rem' }}>
             No matching command.
           </div>
         ) : (
@@ -109,33 +128,37 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, actions, o
             <button
               key={item.id}
               type="button"
+              className={`cmd-item ${idx === selectedIdx ? 'is-selected' : ''}`}
               onClick={() => execute(item)}
               onMouseEnter={() => setSelectedIdx(idx)}
-              style={{
-                appearance: 'none',
-                border: '1px solid',
-                borderColor: idx === selectedIdx ? 'rgba(56,189,248,0.45)' : 'transparent',
-                background: idx === selectedIdx ? 'rgba(56,189,248,0.14)' : 'transparent',
-                color: 'var(--ink-1)',
-                borderRadius: 10,
-                padding: '9px 12px',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                cursor: 'pointer',
-                textAlign: 'left'
-              }}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
-                <Command size={14} color="#38BDF8" />
-                <span style={{ fontWeight: 600, fontSize: '0.86rem' }}>{item.label}</span>
+                <Command size={14} color={idx === selectedIdx ? 'var(--accent)' : 'var(--ink-3)'} />
+                <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>{item.label}</span>
               </span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--ink-3)' }}>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', color: 'var(--ink-3)' }}>
                 {item.hint || item.section}
               </span>
             </button>
           ))
         )}
+      </div>
+
+      <div
+        style={{
+          padding: '8px 14px',
+          borderTop: '1px solid var(--border-subtle)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          fontFamily: 'var(--font-mono)',
+          fontSize: '0.66rem',
+          color: 'var(--ink-3)',
+          background: 'rgba(9, 10, 14, 0.5)'
+        }}
+      >
+        <span>↑↓ Navigate • Enter Run</span>
+        <span>Esc Close</span>
       </div>
     </dialog>
   );

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Check,
+  Copy,
   Crown,
   LogOut,
   Play,
@@ -34,6 +35,7 @@ interface ActiveLobbyViewProps {
   onToggleReady: () => Promise<void>;
   onSetTeam: (team: 'A' | 'B' | 'FFA') => Promise<void>;
   onSendChat: (text: string) => Promise<void>;
+  onCopyAddress?: (addr: string) => void;
 }
 
 export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
@@ -48,7 +50,8 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   onHostSetStatus,
   onToggleReady,
   onSetTeam,
-  onSendChat
+  onSendChat,
+  onCopyAddress
 }) => {
   const [chatText, setChatText] = useState('');
   const [cartridgeUrl, setCartridgeUrl] = useState<string | null>(null);
@@ -58,6 +61,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   const game = games.find((g) => g.id === room.gameId) || games[0];
   const me = room.players.find((p) => p.id === room.selfPlayerId);
   const emptySlots = Math.max(0, room.maxPlayers - room.players.length);
+  const roomAddress = `${room.hostIp}:${room.wsPort}`;
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -125,7 +129,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   };
 
   /* ----------------------------------------------------------
-     IN-MATCH STAGE VIEW (Built-In Module, External Cartridge, OR Slot)
+     IN-MATCH STAGE VIEW (Built-In Module or External Cartridge)
      ---------------------------------------------------------- */
   if (room.status === 'playing') {
     const builtInMod = getBuiltInGameModule(game.id);
@@ -146,7 +150,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
       <div className="stage-inner">
         <div className="section-header">
           <div>
-            <div className="kicker">ACTIVE LAN MATCH STAGE</div>
+            <div className="kicker">ACTIVE LAN MATCH</div>
             <h1 className="h1">{game.title} — {room.mode}</h1>
           </div>
           <div style={{ display: 'flex', gap: 10 }}>
@@ -211,88 +215,91 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   }
 
   /* ----------------------------------------------------------
-     PRE-GAME MULTI-PLAYER LAN LOBBY
+     PRE-GAME ESPORTS MATCH STAGING LOBBY
      ---------------------------------------------------------- */
+  const isSoccer = game.id === '05-neon-bumper-soccer';
+  const isStrike = game.id === '16-strike-1-6';
+  const teamALabel = isSoccer ? 'Cyan' : isStrike ? 'CT' : 'Team A';
+  const teamBLabel = isSoccer ? 'Violet' : isStrike ? 'T' : 'Team B';
+  const ffaLabel = isSoccer || isStrike ? 'Auto' : 'FFA';
+
   return (
     <div className="stage-inner">
-      {/* Room Header Banner */}
-      <section className="panel" style={{ padding: 0, overflow: 'hidden' }}>
-        <div style={{ position: 'relative', height: 152 }}>
-          <GameArtCanvas
-            rendererKey={game.rendererKey}
-            accent={game.accent}
-            accent2={game.accent2}
-            paused={reducedMotion}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background:
-                'linear-gradient(90deg, rgba(6,9,17,0.92) 0%, rgba(6,9,17,0.62) 55%, rgba(6,9,17,0.85) 100%)',
-              padding: '20px 24px',
-              display: 'flex',
-              alignItems: 'flex-end',
-              justifyContent: 'space-between',
-              gap: 16
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
-                <span className="status-tag installed">
-                  <Wifi size={11} style={{ marginRight: 4 }} />
-                  {room.hostIp}:{room.wsPort}
-                </span>
-                <span className="status-tag slot">
-                  {room.isHost ? 'YOU ARE HOSTING' : 'CONNECTED TO HOST'}
-                </span>
-              </div>
-              <h1 className="h1" style={{ fontSize: '1.75rem' }}>{room.roomName}</h1>
-              <div style={{ fontSize: '0.86rem', color: 'var(--ink-2)', marginTop: 4 }}>
-                Playing <strong style={{ color: game.accent }}>{game.title}</strong> • {room.mode} •{' '}
-                <span className="tabular">{room.players.length}/{room.maxPlayers} Slots Filled</span>
-              </div>
+      {/* Full-Bleed Esports Match Header */}
+      <section className="lobby-banner">
+        <GameArtCanvas
+          rendererKey={game.rendererKey}
+          accent={game.accent}
+          accent2={game.accent2}
+          paused={reducedMotion}
+        />
+        <div className="lobby-banner-overlay">
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="status-tag installed"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}
+                onClick={() => onCopyAddress?.(roomAddress)}
+                title="Click to copy direct IP:Port"
+              >
+                <Wifi size={11} />
+                <span className="tabular">{roomAddress}</span>
+                <Copy size={10} />
+              </button>
+              <span className="status-tag slot">
+                {room.isHost ? 'HOST CONTROL' : 'CONNECTED PLAYER'}
+              </span>
+              <span className="status-tag slot tabular">
+                {room.players.length}/{room.maxPlayers} SLOTS
+              </span>
             </div>
 
-            <div style={{ display: 'flex', gap: 10 }}>
-              {room.isHost && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => onHostSetStatus('playing')}
-                >
-                  <Play size={15} />
-                  Launch Match Stage
-                </button>
-              )}
-              <button type="button" className="btn btn-danger" onClick={onLeaveRoom}>
-                <LogOut size={15} />
-                {room.isHost ? 'Close Room' : 'Leave Room'}
-              </button>
+            <h1 className="h1" style={{ fontSize: '1.8rem' }}>{room.roomName}</h1>
+            <div style={{ fontSize: '0.85rem', color: 'var(--ink-2)', marginTop: 4 }}>
+              <strong style={{ color: game.accent }}>{game.title}</strong> • {room.mode}
             </div>
+          </div>
+
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            {room.isHost && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ minHeight: 42, paddingInline: 20 }}
+                onClick={() => onHostSetStatus('playing')}
+              >
+                <Play size={16} />
+                Launch Match
+              </button>
+            )}
+            <button type="button" className="btn btn-danger" onClick={onLeaveRoom}>
+              <LogOut size={15} />
+              {room.isHost ? 'Close Room' : 'Leave'}
+            </button>
           </div>
         </div>
       </section>
 
       <div className="lobby-layout">
-        {/* Left Column: Roster + Host Game Controls */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-          {/* Player Roster (1–10 Slots) */}
+        {/* Left Column: Squad Roster + Match Configuration */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
           <section className="panel">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
               <div>
-                <h2 className="h2">Squad Roster ({room.players.length} / {room.maxPlayers})</h2>
-                <div className="muted" style={{ fontSize: '0.78rem' }}>
-                  Supports 1 player solo with AI bots up to 10 real players over Wi-Fi
-                </div>
+                <div className="kicker">MATCH ROSTER</div>
+                <h2 className="h2">
+                  Squad ({room.players.length} / {room.maxPlayers})
+                </h2>
               </div>
 
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
                 {room.isHost && room.players.length >= 2 && (
                   <button
                     type="button"
                     className="btn btn-ghost"
-                    title="Split all players and bots evenly between Team A and Team B"
+                    style={{ minHeight: 34, padding: '6px 11px', fontSize: '0.78rem' }}
+                    title="Split all players and bots evenly between teams"
                     onClick={async () => {
                       for (let i = 0; i < room.players.length; i++) {
                         await onHostSetPlayerTeam(room.players[i].id, i % 2 === 0 ? 'A' : 'B');
@@ -303,18 +310,24 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
                   </button>
                 )}
                 {room.isHost && room.players.length < room.maxPlayers && (
-                  <button type="button" className="btn btn-ghost" onClick={onHostAddBot}>
-                    <Bot size={15} />
-                    + Add AI Bot
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ minHeight: 34, padding: '6px 11px', fontSize: '0.78rem' }}
+                    onClick={onHostAddBot}
+                  >
+                    <Bot size={14} />
+                    + AI Bot
                   </button>
                 )}
                 {me && (
                   <button
                     type="button"
                     className={`btn ${me.ready ? 'btn-ok' : 'btn-ghost'}`}
+                    style={{ minHeight: 34, padding: '6px 12px', fontSize: '0.78rem' }}
                     onClick={onToggleReady}
                   >
-                    <Check size={15} />
+                    <Check size={14} />
                     {me.ready ? 'Ready' : 'Mark Ready'}
                   </button>
                 )}
@@ -323,65 +336,41 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
 
             <div className="roster-grid">
               {room.players.map((p) => {
-                const isSoccer = game.id === '05-neon-bumper-soccer';
                 const canEditTeam = room.isHost || p.id === room.selfPlayerId;
-                const labelFor = (tm: 'A' | 'B' | 'FFA') => {
-                  if (tm === 'FFA') return isSoccer ? 'Auto' : 'FFA';
-                  if (tm === 'A') return isSoccer ? 'Cyan' : 'Team A';
-                  return isSoccer ? 'Violet' : 'Team B';
-                };
+                const labelFor = (tm: 'A' | 'B' | 'FFA') =>
+                  tm === 'A' ? teamALabel : tm === 'B' ? teamBLabel : ffaLabel;
                 const accentFor = (tm: 'A' | 'B' | 'FFA') =>
-                  tm === 'A' ? '#22D3EE' : tm === 'B' ? '#A855F7' : '#94A3B8';
+                  tm === 'A' ? '#22D3EE' : tm === 'B' ? '#A855F7' : '#AEB6C5';
 
                 return (
                   <div
                     key={p.id}
-                    className="player-slot"
-                    style={{
-                      borderColor:
-                        p.team === 'A'
-                          ? 'rgba(34, 211, 238, 0.34)'
-                          : p.team === 'B'
-                            ? 'rgba(168, 85, 247, 0.34)'
-                            : undefined
-                    }}
+                    className={`player-slot ${p.team === 'A' ? 'is-team-a' : p.team === 'B' ? 'is-team-b' : ''}`}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       <span className="avatar-circle" style={{ background: p.avatarColor }}>
                         {p.isBot ? <Bot size={15} /> : p.avatarBadge}
                       </span>
                       <div style={{ minWidth: 0 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.86rem' }}>
                           <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                             {p.name}
                           </span>
-                          {p.isHost && <Crown size={13} color="#F59E0B" />}
+                          {p.isHost && <Crown size={13} color="#FFB020" />}
                           {p.id === room.selfPlayerId && (
-                            <span style={{ fontSize: '0.68rem', color: '#38BDF8', fontFamily: 'var(--font-mono)' }}>
+                            <span style={{ fontSize: '0.64rem', color: 'var(--accent)', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>
                               YOU
                             </span>
                           )}
                         </div>
-                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.69rem', color: 'var(--ink-3)' }} className="tabular">
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.67rem', color: 'var(--ink-3)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} className="tabular">
                           {p.isBot ? 'AI BOT' : `${p.pingMs} ms • v${p.appVersion}`}
                         </div>
                       </div>
                     </div>
 
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                      <div
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 2,
-                          padding: 2,
-                          borderRadius: 8,
-                          background: 'rgba(6, 9, 17, 0.72)',
-                          border: '1px solid var(--border-subtle)'
-                        }}
-                        role="group"
-                        aria-label={`Team selection for ${p.name}`}
-                      >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'nowrap', flexShrink: 0, justifyContent: 'flex-end' }}>
+                      <div className="team-segment" role="group" aria-label={`Team selection for ${p.name}`}>
                         {(['A', 'B', 'FFA'] as const).map((tm) => {
                           const active = p.team === tm;
                           const col = accentFor(tm);
@@ -389,27 +378,17 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
                             <button
                               key={tm}
                               type="button"
+                              className="team-seg-btn"
                               disabled={!canEditTeam}
                               onClick={() => {
-                                if (room.isHost) {
-                                  void onHostSetPlayerTeam(p.id, tm);
-                                } else if (p.id === room.selfPlayerId) {
-                                  void onSetTeam(tm);
-                                }
+                                if (room.isHost) void onHostSetPlayerTeam(p.id, tm);
+                                else if (p.id === room.selfPlayerId) void onSetTeam(tm);
                               }}
                               style={{
-                                appearance: 'none',
-                                border: active ? `1px solid ${col}88` : '1px solid transparent',
-                                background: active ? `${col}26` : 'transparent',
+                                borderColor: active ? `${col}77` : 'transparent',
+                                background: active ? `${col}22` : 'transparent',
                                 color: active ? col : 'var(--ink-3)',
-                                fontFamily: 'var(--font-mono)',
-                                fontSize: '0.64rem',
-                                fontWeight: 700,
-                                padding: '3px 6px',
-                                borderRadius: 6,
-                                cursor: canEditTeam ? 'pointer' : 'default',
-                                opacity: !canEditTeam && !active ? 0.35 : 1,
-                                transition: 'background-color 120ms, color 120ms'
+                                opacity: !canEditTeam && !active ? 0.35 : 1
                               }}
                               title={
                                 canEditTeam
@@ -424,16 +403,19 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
                       </div>
 
                       <span className={`rail-badge ${p.ready ? 'is-live' : ''}`}>
-                        {p.ready ? 'READY' : 'WAIT'}
+                        {p.ready ? 'RDY' : 'WAIT'}
                       </span>
+
                       {room.isHost && !p.isHost && (
                         <button
                           type="button"
                           className="win-btn"
+                          style={{ width: 26, height: 26 }}
                           title={p.isBot ? 'Remove bot' : 'Remove player'}
+                          aria-label={`Remove ${p.name}`}
                           onClick={() => onHostRemovePlayer(p.id)}
                         >
-                          <UserMinus size={14} />
+                          <UserMinus size={13} />
                         </button>
                       )}
                     </div>
@@ -448,40 +430,50 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
               ))}
             </div>
 
-            {/* Live Team Split Summary */}
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: '0.72rem' }} className="tabular">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+                marginTop: 14,
+                paddingTop: 11,
+                borderTop: '1px solid var(--border-subtle)'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontFamily: 'var(--font-mono)', fontSize: '0.7rem' }} className="tabular">
                 <span style={{ color: '#22D3EE', fontWeight: 700 }}>
-                  {game.id === '05-neon-bumper-soccer' ? 'CYAN' : 'TEAM A'}: {room.players.filter((p) => p.team === 'A').length}
+                  {teamALabel.toUpperCase()}: {room.players.filter((p) => p.team === 'A').length}
                 </span>
                 <span style={{ color: 'var(--ink-3)' }}>•</span>
                 <span style={{ color: '#A855F7', fontWeight: 700 }}>
-                  {game.id === '05-neon-bumper-soccer' ? 'VIOLET' : 'TEAM B'}: {room.players.filter((p) => p.team === 'B').length}
+                  {teamBLabel.toUpperCase()}: {room.players.filter((p) => p.team === 'B').length}
                 </span>
                 <span style={{ color: 'var(--ink-3)' }}>•</span>
                 <span style={{ color: 'var(--ink-2)' }}>
-                  {game.id === '05-neon-bumper-soccer' ? 'AUTO' : 'FFA'}: {room.players.filter((p) => p.team === 'FFA').length}
+                  {ffaLabel.toUpperCase()}: {room.players.filter((p) => p.team === 'FFA').length}
                 </span>
               </div>
-              <span className="muted" style={{ fontSize: '0.74rem' }}>
-                {room.isHost ? 'Click any player or bot team badge above to assign teams' : 'Click your team badge above to switch sides'}
+              <span className="muted" style={{ fontSize: '0.73rem' }}>
+                {room.isHost ? 'Click any team chip to assign sides' : 'Click your team chip to switch sides'}
               </span>
             </div>
           </section>
 
-          {/* Host Configuration & Live Game Switcher */}
+          {/* Match & Game Configuration */}
           <section className="panel">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14 }}>
-              <Settings2 size={16} color="#38BDF8" />
-              <h2 className="h2">Match &amp; Game Configuration</h2>
+              <Settings2 size={16} color="var(--accent)" />
+              <h2 className="h2">Match Configuration</h2>
               {!room.isHost && (
-                <span className="ver-pill" style={{ marginLeft: 'auto' }}>Controlled by Host</span>
+                <span className="ver-pill" style={{ marginLeft: 'auto' }}>Host Controlled</span>
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.3fr) minmax(0, 1fr) 110px', gap: 12 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.35fr) minmax(0, 1fr) 104px', gap: 12 }}>
               <label className="field">
-                <span className="field-label">Selected Game</span>
+                <span className="field-label">Game</span>
                 <select
                   className="select"
                   disabled={!room.isHost}
@@ -497,7 +489,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
               </label>
 
               <label className="field">
-                <span className="field-label">Game Mode</span>
+                <span className="field-label">Mode</span>
                 <select
                   className="select"
                   disabled={!room.isHost}
@@ -581,8 +573,8 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
         {/* Right Column: Live Room Chat */}
         <aside className="panel chat-panel">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 10, borderBottom: '1px solid var(--border-subtle)' }}>
-            <h2 className="h2" style={{ fontSize: '1.05rem' }}>LAN Room Chat</h2>
-            <span className="ver-pill tabular">{room.chat.length} msgs</span>
+            <h2 className="h2" style={{ fontSize: '1.02rem' }}>Room Comms</h2>
+            <span className="ver-pill tabular">{room.chat.length}</span>
           </div>
 
           <div className="chat-messages">
@@ -590,8 +582,8 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
               <div key={m.id} className={`chat-msg ${m.system ? 'is-system' : ''}`}>
                 {!m.system && (
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
-                    <strong style={{ color: m.senderColor, fontSize: '0.78rem' }}>{m.senderName}</strong>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.65rem', color: 'var(--ink-3)' }}>
+                    <strong style={{ color: m.senderColor, fontSize: '0.76rem' }}>{m.senderName}</strong>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.64rem', color: 'var(--ink-3)' }}>
                       {new Date(m.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                     </span>
                   </div>
@@ -607,7 +599,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
               className="input"
               value={chatText}
               onChange={(e) => setChatText(e.target.value)}
-              placeholder="Message everyone in this room..."
+              placeholder="Message squad..."
               maxLength={240}
             />
             <button type="submit" className="btn btn-primary" aria-label="Send message">

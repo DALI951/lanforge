@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
   Crown,
   Download,
   Gamepad2,
   Globe,
+  Play,
   Plus,
-  Radio,
   RefreshCw,
-  Users,
   Wifi,
   Zap
 } from 'lucide-react';
@@ -29,7 +31,17 @@ interface LanBrowserViewProps {
   onUpdateFromPeer: (peer: LanPeerInfo) => void;
   onApplyGitHubUpdate: (target: UpdateCheckResult) => void;
   onNavigateVault: () => void;
+  onCopyNotice?: (msg: string) => void;
 }
+
+const FEATURED_PRIORITY = [
+  '16-strike-1-6',
+  '01-ricochet-tank-arena',
+  '17-shadow-signal',
+  '18-zombie-siege',
+  '05-neon-bumper-soccer',
+  '20-sky-fall-hexagon'
+];
 
 export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   peers,
@@ -44,17 +56,31 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   onJoinRoom,
   onUpdateFromPeer,
   onApplyGitHubUpdate,
-  onNavigateVault
+  onNavigateVault,
+  onCopyNotice
 }) => {
   const [manualHost, setManualHost] = useState('');
   const [joiningKey, setJoiningKey] = useState<string | null>(null);
   const [joinError, setJoinError] = useState<string | null>(null);
+  const [spotlightIdx, setSpotlightIdx] = useState(0);
 
+  const featuredGames = useMemo(() => {
+    const picked: GameDefinition[] = [];
+    for (const id of FEATURED_PRIORITY) {
+      const found = games.find((g) => g.id === id);
+      if (found) picked.push(found);
+    }
+    return picked.length > 0 ? picked : games.slice(0, 6);
+  }, [games]);
+
+  const spotlight = featuredGames[spotlightIdx % Math.max(1, featuredGames.length)] ?? games[0];
   const activeHostPeers = peers.filter((p) => p.hostedRoom !== null);
   const newerPeer =
     peers.find(
       (p) => p.isNewerThanLocal && p.shareUpdates && p.updatePort > 0 && (p.depsCompatible || p.hasStandaloneExe)
     ) ?? null;
+
+  const localIp = diagnostics?.localIps[0] || '127.0.0.1';
 
   const handleJoin = async (ip: string, port: number, key: string) => {
     setJoinError(null);
@@ -82,145 +108,252 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
 
   return (
     <div className="stage-inner">
-      {/* Hero Telemetry & Quick Actions */}
-      <section className="lan-hero">
-        <div>
-          <div className="kicker">SAME WI-FI MULTI-HOST HUB</div>
-          <h1 className="h1">Pick a Host. Pick a Game. Play 1–10P.</h1>
-          <p className="muted" style={{ margin: '8px 0 0', maxWidth: '58ch' }}>
-            Anyone on your Wi-Fi can host a room at the same time. Pick a host to join, launch solo with AI bots, and stay automatically synced to the newest version over Wi-Fi.
-          </p>
+      {/* Asymmetric Command Deck: Left Featured Spotlight + Right Wi-Fi Radar Console */}
+      <section className="lan-deck-grid">
+        {spotlight && (
+          <div className="spotlight-card">
+            <div className="spotlight-canvas-wrap">
+              <GameArtCanvas
+                rendererKey={spotlight.rendererKey}
+                accent={spotlight.accent}
+                accent2={spotlight.accent2}
+                paused={reducedMotion}
+              />
+            </div>
+            <div className="spotlight-scrim" />
 
-          <div className="lan-telemetry-strip">
-            <span className="telemetry-pill tabular">
-              <Wifi size={14} color="#22C55E" />
-              <span>Wi-Fi IP:</span>
-              <strong>{diagnostics?.localIps[0] || '127.0.0.1'}</strong>
-            </span>
-            <span className="telemetry-pill tabular">
-              <Radio size={14} color="#38BDF8" />
-              <span>Active Hosts:</span>
-              <strong>{activeHostPeers.length}</strong>
-            </span>
-            <span className="telemetry-pill tabular">
-              <Users size={14} color="#A78BFA" />
-              <span>Online on Wi-Fi:</span>
-              <strong>{peers.length}</strong>
-            </span>
+            <div className="spotlight-content">
+              <div className="spotlight-topbar">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="status-tag installed">FEATURED #{spotlight.code}</span>
+                  <span className="status-tag slot tabular">
+                    {spotlight.minPlayers}–{spotlight.maxPlayers}P • {spotlight.pace}
+                  </span>
+                </div>
+
+                {featuredGames.length > 1 && (
+                  <div className="spotlight-pager">
+                    <button
+                      type="button"
+                      className="win-btn"
+                      style={{ width: 24, height: 22 }}
+                      aria-label="Previous featured game"
+                      onClick={() =>
+                        setSpotlightIdx((i) => (i - 1 + featuredGames.length) % featuredGames.length)
+                      }
+                    >
+                      <ChevronLeft size={14} />
+                    </button>
+                    {featuredGames.map((fg, idx) => (
+                      <button
+                        key={fg.id}
+                        type="button"
+                        className={`spotlight-dot ${idx === spotlightIdx % featuredGames.length ? 'is-active' : ''}`}
+                        aria-label={`Spotlight ${fg.title}`}
+                        onClick={() => setSpotlightIdx(idx)}
+                      />
+                    ))}
+                    <button
+                      type="button"
+                      className="win-btn"
+                      style={{ width: 24, height: 22 }}
+                      aria-label="Next featured game"
+                      onClick={() => setSpotlightIdx((i) => (i + 1) % featuredGames.length)}
+                    >
+                      <ChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <div className="kicker" style={{ color: spotlight.accent }}>
+                  {spotlight.slogan}
+                </div>
+                <h1 className="spotlight-title">{spotlight.title}</h1>
+                <p className="spotlight-pitch">{spotlight.pitch}</p>
+              </div>
+
+              <div className="spotlight-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => onOpenHostModal(spotlight.id)}
+                >
+                  <Play size={15} />
+                  Host {spotlight.title.split('—')[0].trim()}
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={() => onOpenHostModal()}>
+                  <Plus size={15} />
+                  Host Any Game
+                </button>
+                <button type="button" className="btn btn-ghost" onClick={onNavigateVault}>
+                  <Gamepad2 size={15} />
+                  All {games.length} Games
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
+        )}
 
-        <div className="lan-hero-actions">
-          <div style={{ display: 'flex', gap: 10 }}>
-            <button type="button" className="btn btn-primary" onClick={() => onOpenHostModal()}>
-              <Plus size={16} />
-              Host New Room
-            </button>
-            <button type="button" className="btn btn-ghost" onClick={onRefresh} title="Refresh Wi-Fi rooms">
-              <RefreshCw size={15} />
+        {/* Live Wi-Fi Radar & Direct Connect Console */}
+        <aside className="radar-deck" aria-label="Local Wi-Fi Radar">
+          <div className="radar-head">
+            <span className="radar-badge">
+              <span className="pulse-dot" aria-hidden="true" />
+              Wi-Fi Radar Live
+            </span>
+            <button
+              type="button"
+              className="btn btn-ghost"
+              style={{ minHeight: 30, padding: '4px 10px', fontSize: '0.75rem' }}
+              onClick={onRefresh}
+              title="Rescan Wi-Fi for hosts"
+            >
+              <RefreshCw size={13} />
               Rescan
             </button>
           </div>
 
-          <form onSubmit={handleManualJoin} style={{ display: 'flex', gap: 8, width: '100%' }}>
+          <div className="radar-metrics">
+            <div className="radar-metric">
+              <span className="radar-metric-val tabular" style={{ color: activeHostPeers.length > 0 ? 'var(--accent-ok)' : 'var(--ink-1)' }}>
+                {activeHostPeers.length}
+              </span>
+              <span className="radar-metric-label">Hosts</span>
+            </div>
+            <div className="radar-metric">
+              <span className="radar-metric-val tabular">{peers.length}</span>
+              <span className="radar-metric-label">On Wi-Fi</span>
+            </div>
+            <div className="radar-metric">
+              <span className="radar-metric-val tabular" style={{ color: 'var(--accent)' }}>
+                {games.length}
+              </span>
+              <span className="radar-metric-label">Games</span>
+            </div>
+          </div>
+
+          <div className="radar-ip-row">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, color: 'var(--ink-2)' }}>
+              <Wifi size={14} color="var(--accent-ok)" />
+              <span>Your IP</span>
+            </span>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <strong className="tabular" style={{ color: 'var(--ink-1)' }}>{localIp}</strong>
+              <button
+                type="button"
+                className="win-btn"
+                style={{ width: 26, height: 24 }}
+                aria-label="Copy local IP"
+                title="Copy Wi-Fi IP"
+                onClick={() => {
+                  navigator.clipboard?.writeText(localIp).catch(() => {});
+                  onCopyNotice?.(`Copied Wi-Fi IP: ${localIp}`);
+                }}
+              >
+                <Copy size={13} />
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleManualJoin} className="direct-join-form">
             <input
               className="input tabular"
-              style={{ width: 215, fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: '0.76rem', minHeight: 36 }}
               value={manualHost}
               onChange={(e) => setManualHost(e.target.value)}
               placeholder="Direct IP:Port (optional)"
               aria-label="Direct Host IP and Port"
             />
-            <button type="submit" className="btn btn-ghost" disabled={joiningKey === 'manual'}>
+            <button
+              type="submit"
+              className="btn btn-ghost"
+              style={{ minHeight: 36, paddingInline: 12 }}
+              disabled={joiningKey === 'manual'}
+            >
               <Globe size={14} />
               Join
             </button>
           </form>
-        </div>
+        </aside>
       </section>
 
       {joinError && (
         <div
           style={{
-            background: 'rgba(244, 63, 94, 0.14)',
-            border: '1px solid rgba(244, 63, 94, 0.42)',
+            background: 'rgba(255, 69, 94, 0.14)',
+            border: '1px solid rgba(255, 69, 94, 0.42)',
             borderRadius: 'var(--r-md)',
             padding: '10px 14px',
-            color: '#FDA4AF',
-            fontSize: '0.84rem'
+            color: '#FFA3B0',
+            fontSize: '0.83rem'
           }}
         >
           {joinError}
         </div>
       )}
 
-      {/* Owner Edition ONLY: New GitHub Release Detected Banner */}
+      {/* Owner Edition ONLY: New GitHub Release Banner */}
       {diagnostics?.isOwnerEdition && githubUpdate?.updateAvailable && (
-        <section
-          className="peer-update-banner"
-          style={{
-            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(34, 211, 238, 0.08))',
-            borderColor: 'rgba(56, 189, 248, 0.48)'
-          }}
-          aria-label="New LANForge release ready for Owner"
-        >
+        <section className="peer-update-banner is-owner-release" aria-label="New LANForge release ready for Owner">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div
               style={{
-                width: 38,
-                height: 38,
-                borderRadius: 11,
-                background: 'rgba(56, 189, 248, 0.2)',
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                background: 'rgba(92, 225, 230, 0.18)',
                 display: 'grid',
                 placeItems: 'center'
               }}
             >
-              <Zap size={19} color="#38BDF8" />
+              <Zap size={18} color="#5CE1E6" />
             </div>
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#E0F2FE' }}>
-                New Version v{githubUpdate.latestVersion} Available (Owner Edition)
+              <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#ECFEFF' }}>
+                Release v{githubUpdate.latestVersion} Ready (Owner Edition)
               </div>
-              <div style={{ fontSize: '0.8rem', color: '#BAE6FD' }}>
-                Update your PC now in seconds — everyone else on your Wi-Fi will update automatically from you.
+              <div style={{ fontSize: '0.78rem', color: '#A5F3FC' }}>
+                Updates your PC in seconds — friends on your Wi-Fi auto-sync directly from you.
               </div>
             </div>
           </div>
 
           <button
             type="button"
-            className="btn btn-primary"
+            className="btn btn-ok"
             disabled={isBusyUpdating}
             onClick={() => onApplyGitHubUpdate(githubUpdate)}
           >
             <Download size={15} />
-            Update to v{githubUpdate.latestVersion}
+            Install v{githubUpdate.latestVersion}
           </button>
         </section>
       )}
 
-      {/* Shown if a newer version is on Wi-Fi and waiting for manual retry or paused auto-sync */}
+      {/* Wi-Fi Peer Update Banner */}
       {newerPeer && (
         <section className="peer-update-banner" aria-label="Newer version available on Wi-Fi">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div
               style={{
-                width: 38,
-                height: 38,
-                borderRadius: 11,
-                background: 'rgba(245, 158, 11, 0.2)',
+                width: 36,
+                height: 36,
+                borderRadius: 10,
+                background: 'rgba(255, 107, 43, 0.2)',
                 display: 'grid',
                 placeItems: 'center'
               }}
             >
-              <Zap size={19} color="#F59E0B" />
+              <Zap size={18} color="#FF944D" />
             </div>
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#FEF3C7' }}>
-                v{newerPeer.appVersion} Ready from {newerPeer.peerName} on Wi-Fi
+              <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#FFF0E6' }}>
+                v{newerPeer.appVersion} Available from {newerPeer.peerName} on Wi-Fi
               </div>
-              <div style={{ fontSize: '0.8rem', color: '#FDE68A' }}>
-                Syncs directly over local Wi-Fi in seconds.
+              <div style={{ fontSize: '0.78rem', color: '#FFD4B8' }}>
+                Syncs directly over local Wi-Fi in under 2 seconds.
               </div>
             </div>
           </div>
@@ -232,85 +365,78 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
             onClick={() => onUpdateFromPeer(newerPeer)}
           >
             <Download size={15} />
-            Update Now
+            Sync Now
           </button>
         </section>
       )}
 
-      {/* Live Active Hosts Section */}
+      {/* Live Active Hosts OR 1-Click Quick-Launch Shelf */}
       <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="section-header">
           <div>
-            <div className="kicker">LIVE WI-FI ROOMS</div>
-            <h2 className="h2">Active Hosts ({activeHostPeers.length})</h2>
+            <div className="kicker">MULTI-HOST WI-FI ARENA</div>
+            <h2 className="h2">
+              {activeHostPeers.length > 0
+                ? `Live Rooms on Your Wi-Fi (${activeHostPeers.length})`
+                : 'No Active Rooms Yet — 1-Click Quick Host'}
+            </h2>
           </div>
-          <span className="muted" style={{ fontSize: '0.8rem' }}>
-            Multiple hosts can run different games on the same Wi-Fi simultaneously
+          <span className="muted" style={{ fontSize: '0.79rem' }}>
+            Anyone can host simultaneously • 1–10 players with AI bots
           </span>
         </div>
 
         {activeHostPeers.length === 0 ? (
-          <div className="panel" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: 24, alignItems: 'center' }}>
-            <div>
-              <div className="kicker">READY TO PLAY</div>
-              <h3 className="h2" style={{ fontSize: '1.35rem', marginBottom: 8 }}>
-                Host the First Room on This Wi-Fi
-              </h3>
-              <p className="muted" style={{ margin: '0 0 16px' }}>
-                Click <strong>Host New Room</strong> to choose any of the 12 built-in games (or your own added game pack). Everyone else on the same Wi-Fi sees your room instantly—or jump in solo with AI bots right now.
-              </p>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                <button type="button" className="btn btn-primary" onClick={() => onOpenHostModal()}>
-                  <Plus size={15} />
-                  Host a Room
-                </button>
-                <button type="button" className="btn btn-ghost" onClick={onNavigateVault}>
-                  <Gamepad2 size={15} />
-                  Browse All {games.length} Games
-                </button>
-              </div>
-            </div>
-
-            <div
-              style={{
-                background: 'rgba(6, 9, 17, 0.55)',
-                border: '1px solid var(--border-subtle)',
-                borderRadius: 'var(--r-lg)',
-                padding: 16,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8
-              }}
-            >
-              <div className="kicker" style={{ marginBottom: 2 }}>QUICK-HOST FAVORITES</div>
-              {games.slice(0, 4).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => onOpenHostModal(g.id)}
-                  style={{
-                    appearance: 'none',
-                    border: '1px solid var(--border-subtle)',
-                    background: 'rgba(255,255,255,0.03)',
-                    color: 'var(--ink-1)',
-                    borderRadius: 10,
-                    padding: '9px 12px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    cursor: 'pointer'
-                  }}
-                >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                    <span style={{ width: 8, height: 22, borderRadius: 99, background: g.accent }} />
-                    <span style={{ fontWeight: 700, fontSize: '0.86rem' }}>
-                      {g.code}. {g.title}
-                    </span>
-                  </span>
-                  <ArrowRight size={14} color="#8898B6" />
-                </button>
-              ))}
-            </div>
+          <div className="quick-launch-grid">
+            {featuredGames.slice(0, 6).map((g) => (
+              <button
+                key={g.id}
+                type="button"
+                className="quick-tile"
+                style={{ '--tile-accent': g.accent } as React.CSSProperties}
+                onClick={() => onOpenHostModal(g.id)}
+              >
+                <div className="quick-tile-art">
+                  <GameArtCanvas
+                    rendererKey={g.rendererKey}
+                    accent={g.accent}
+                    accent2={g.accent2}
+                    paused={reducedMotion}
+                  />
+                  <div className="host-card-art-badges">
+                    <span className="status-tag slot tabular">#{g.code}</span>
+                    <span className="status-tag installed">{g.minPlayers}–{g.maxPlayers}P</span>
+                  </div>
+                </div>
+                <div className="quick-tile-body">
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontFamily: 'var(--font-display)',
+                        fontWeight: 800,
+                        fontSize: '0.9rem',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis'
+                      }}
+                    >
+                      {g.title.split('—')[0].trim()}
+                    </div>
+                    <div
+                      style={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: '0.67rem',
+                        color: g.accent,
+                        marginTop: 2
+                      }}
+                    >
+                      {g.defaultMode}
+                    </div>
+                  </div>
+                  <ArrowRight size={15} color="var(--ink-3)" style={{ flexShrink: 0 }} />
+                </div>
+              </button>
+            ))}
           </div>
         ) : (
           <div className="hosts-grid">
@@ -344,8 +470,8 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                         <span
                           style={{
                             fontFamily: 'var(--font-mono)',
-                            fontSize: '0.72rem',
-                            color: game?.accent || '#38BDF8',
+                            fontSize: '0.7rem',
+                            color: game?.accent || 'var(--accent)',
                             fontWeight: 700
                           }}
                         >
@@ -356,7 +482,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                         </span>
                       </div>
 
-                      <h3 className="h2" style={{ fontSize: '1.1rem', marginTop: 4 }}>
+                      <h3 className="h2" style={{ fontSize: '1.12rem', marginTop: 4 }}>
                         {room.roomName}
                       </h3>
 
@@ -366,16 +492,29 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                           alignItems: 'center',
                           gap: 8,
                           marginTop: 4,
-                          fontSize: '0.78rem',
+                          fontSize: '0.75rem',
                           color: 'var(--ink-3)',
                           fontFamily: 'var(--font-mono)'
                         }}
                       >
-                        <Crown size={13} color="#F59E0B" />
+                        <Crown size={12} color="#FFB020" />
                         <span>{room.hostName}</span>
                         <span>•</span>
-                        <span>{room.hostIp}:{room.wsPort}</span>
+                        <span className="tabular">{room.hostIp}:{room.wsPort}</span>
                       </div>
+                    </div>
+
+                    {/* Visual Slot Occupancy Meter */}
+                    <div className="slot-meter" aria-hidden="true">
+                      {Array.from({ length: room.maxPlayers }).map((_, idx) => {
+                        const cls =
+                          idx < room.playerCount
+                            ? 'is-human'
+                            : idx < room.playerCount + room.botCount
+                              ? 'is-bot'
+                              : '';
+                        return <span key={idx} className={`slot-meter-pip ${cls}`} />;
+                      })}
                     </div>
 
                     <div style={{ display: 'flex', gap: 8, marginTop: 'auto' }}>
@@ -408,7 +547,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                             ? 'Joining...'
                             : isFull
                               ? 'Room Full'
-                              : 'Join Host'}
+                              : 'Join Room'}
                       </button>
                     </div>
                   </div>
@@ -419,46 +558,43 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
         )}
       </section>
 
-      {/* Compact Wi-Fi Players Strip */}
-      <section className="panel" style={{ padding: '14px 18px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
-          <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
-            Players on Same Wi-Fi ({peers.length})
-          </div>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: '#86EFAC' }}>
-            ● Wi-Fi Auto-Sync Active
+      {/* Bottom Wi-Fi Peers Dock */}
+      <section className="peers-strip" aria-label="Detected PCs on same Wi-Fi">
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <span
+            style={{
+              fontFamily: 'var(--font-mono)',
+              fontSize: '0.7rem',
+              fontWeight: 700,
+              letterSpacing: '0.1em',
+              color: 'var(--ink-3)',
+              textTransform: 'uppercase'
+            }}
+          >
+            Wi-Fi Peers ({peers.length})
           </span>
-        </div>
 
-        <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap' }}>
           {peers.map((p) => (
-            <div
-              key={p.peerId}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '6px 11px',
-                borderRadius: 'var(--r-md)',
-                background: 'rgba(255,255,255,0.04)',
-                border: p.isNewerThanLocal
-                  ? '1px solid rgba(245, 158, 11, 0.5)'
-                  : '1px solid var(--border-subtle)',
-                fontSize: '0.8rem'
-              }}
-            >
+            <div key={p.peerId} className={`peer-chip ${p.isNewerThanLocal ? 'is-newer' : ''}`}>
               <span
                 className="pulse-dot"
                 style={{
-                  background: p.isSelf ? '#38BDF8' : p.isNewerThanLocal ? '#F59E0B' : '#22C55E',
+                  background: p.isSelf ? 'var(--accent)' : p.isNewerThanLocal ? 'var(--accent-warm)' : 'var(--accent-ok)',
                   boxShadow: 'none'
                 }}
               />
-              <strong>{p.peerName}{p.isSelf ? ' (You)' : ''}</strong>
+              <strong style={{ fontSize: '0.79rem' }}>
+                {p.peerName}
+                {p.isSelf ? ' (You)' : ''}
+              </strong>
               <span className="ver-pill tabular">v{p.appVersion}</span>
             </div>
           ))}
         </div>
+
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.69rem', color: 'var(--accent-ok)' }}>
+          ● Auto Wi-Fi Sync Ready
+        </span>
       </section>
     </div>
   );

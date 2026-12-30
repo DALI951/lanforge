@@ -17,7 +17,7 @@ interface ProfileModalProps {
   onImportBackup: () => Promise<void>;
 }
 
-const AVATAR_SWATCHES = ['#38BDF8', '#F59E0B', '#F43F5E', '#34D399', '#A78BFA', '#FB923C', '#22D3EE', '#F472B6'];
+const AVATAR_SWATCHES = ['#FF6B2B', '#2EE6A6', '#5CE1E6', '#FFB020', '#FF455E', '#A78BFA', '#38BDF8', '#F472B6'];
 
 export const ProfileModal: React.FC<ProfileModalProps> = ({
   open,
@@ -66,14 +66,20 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
     };
   }, [onClose]);
 
+  const badgePreview = (draft.displayName.trim().slice(0, 2) || 'LF').toUpperCase();
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave({ ...draft, hasSetName: true });
+    await onSave({
+      ...draft,
+      avatarBadge: badgePreview,
+      hasSetName: true
+    });
     setSaved(true);
     setTimeout(() => {
       setSaved(false);
       onClose();
-    }, 550);
+    }, 500);
   };
 
   return (
@@ -88,11 +94,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       }}
     >
       <div className="dialog-head">
-        <div>
-          <h1 id="profile-modal-title" className="h2">Player &amp; Wi-Fi Sync</h1>
-          <div className="muted" style={{ fontSize: '0.78rem' }}>
-            Version v{diagnostics?.appVersion || '2.1.0'}
-            {diagnostics?.isOwnerEdition ? ' • Owner Edition (GitHub + Wi-Fi Sync)' : ' • Local Wi-Fi Sync'}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <span
+            className="avatar-circle"
+            style={{
+              width: 40,
+              height: 40,
+              background: draft.avatarColor,
+              boxShadow: `0 6px 18px ${draft.avatarColor}44`
+            }}
+          >
+            {badgePreview}
+          </span>
+          <div>
+            <h1 id="profile-modal-title" className="h2">Player &amp; Wi-Fi Sync</h1>
+            <div className="muted tabular" style={{ fontSize: '0.76rem', fontFamily: 'var(--font-mono)' }}>
+              v{diagnostics?.appVersion || '2.5.0'}
+              {diagnostics?.isOwnerEdition ? ' • OWNER EDITION' : ' • LAN EDITION'}
+            </div>
           </div>
         </div>
         <button type="button" className="win-btn" onClick={onClose} aria-label="Close">
@@ -104,7 +123,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <div className="dialog-body">
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <label className="field">
-              <span className="field-label">Display Name</span>
+              <span className="field-label">Player Name</span>
               <input
                 className="input"
                 value={draft.displayName}
@@ -125,7 +144,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
           </div>
 
           <div className="field">
-            <span className="field-label">Player Color</span>
+            <span className="field-label">Badge Color</span>
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               {AVATAR_SWATCHES.map((col) => (
                 <button
@@ -134,10 +153,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   onClick={() => setDraft({ ...draft, avatarColor: col })}
                   aria-label={`Choose color ${col}`}
                   style={{
-                    width: 28,
-                    height: 28,
+                    width: 30,
+                    height: 30,
                     borderRadius: 8,
-                    border: draft.avatarColor === col ? '2px solid #FFFFFF' : '1px solid rgba(255,255,255,0.2)',
+                    border: draft.avatarColor === col ? '2px solid #FFFFFF' : '1px solid rgba(255,255,255,0.18)',
+                    boxShadow: draft.avatarColor === col ? `0 0 0 2px ${col}66` : 'none',
                     background: col,
                     cursor: 'pointer'
                   }}
@@ -148,118 +168,129 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
           <div
             style={{
-              background: 'rgba(34, 197, 94, 0.08)',
-              border: '1px solid rgba(34, 197, 94, 0.25)',
-              borderRadius: 'var(--r-md)',
-              padding: '12px 14px',
+              background: 'rgba(46, 230, 166, 0.055)',
+              border: '1px solid rgba(46, 230, 166, 0.22)',
+              borderRadius: 'var(--r-lg)',
+              padding: '13px 15px',
               display: 'flex',
               flexDirection: 'column',
-              gap: 10
+              gap: 12
             }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <Wifi size={15} color="#22C55E" />
+            <label className="lf-switch-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                <Wifi size={15} color="var(--accent-ok)" />
                 <div>
                   <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Auto-Update Over Wi-Fi</div>
                   <div style={{ fontSize: '0.74rem', color: 'var(--ink-2)' }}>
-                    Automatically sync when anyone on Wi-Fi has a newer version
+                    Automatically sync when anyone on Wi-Fi has a newer build
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                className={`btn ${draft.autoUpdateFromLan ? 'btn-ok' : 'btn-ghost'}`}
-                style={{ minHeight: 32, padding: '5px 12px', fontSize: '0.76rem' }}
-                onClick={() => setDraft({ ...draft, autoUpdateFromLan: !draft.autoUpdateFromLan })}
-              >
-                {draft.autoUpdateFromLan ? 'ON' : 'OFF'}
-              </button>
-            </div>
+              <input
+                type="checkbox"
+                className="lf-switch"
+                {...({ switch: '' } as Record<string, string>)}
+                checked={draft.autoUpdateFromLan}
+                onChange={(e) => setDraft({ ...draft, autoUpdateFromLan: e.target.checked })}
+              />
+            </label>
 
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <label className="lf-switch-row">
               <div>
                 <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Share My Version on Wi-Fi</div>
                 <div style={{ fontSize: '0.74rem', color: 'var(--ink-2)' }}>
-                  Helps friends on your Wi-Fi update automatically from your PC
+                  Lets friends on the same Wi-Fi update automatically from your PC
                 </div>
               </div>
-              <button
-                type="button"
-                className={`btn ${draft.shareUpdatesOnLan ? 'btn-ok' : 'btn-ghost'}`}
-                style={{ minHeight: 32, padding: '5px 12px', fontSize: '0.76rem' }}
-                onClick={() => setDraft({ ...draft, shareUpdatesOnLan: !draft.shareUpdatesOnLan })}
-              >
-                {draft.shareUpdatesOnLan ? 'ON' : 'OFF'}
-              </button>
-            </div>
+              <input
+                type="checkbox"
+                className="lf-switch"
+                {...({ switch: '' } as Record<string, string>)}
+                checked={draft.shareUpdatesOnLan}
+                onChange={(e) => setDraft({ ...draft, shareUpdatesOnLan: e.target.checked })}
+              />
+            </label>
 
             {diagnostics?.isOwnerEdition && (
               <div
                 style={{
-                  marginTop: 4,
-                  paddingTop: 10,
+                  marginTop: 2,
+                  paddingTop: 11,
                   borderTop: '1px solid rgba(255,255,255,0.08)',
                   display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10
                 }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <CloudDownload size={15} color="#38BDF8" />
-                    <div>
-                      <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Owner Update Sync (GitHub)</div>
-                      <div style={{ fontSize: '0.74rem', color: 'var(--ink-2)' }}>
-                        {githubUpdate?.updateAvailable
-                          ? `v${githubUpdate.latestVersion} ready — install here & friends auto-update over Wi-Fi`
-                          : `Up to date • Served ${diagnostics.peerUpdatesServedCount} Wi-Fi updates this session`}
-                      </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <CloudDownload size={15} color="var(--accent-info)" />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Owner Auto-Sync (GitHub)</div>
+                    <div style={{ fontSize: '0.74rem', color: 'var(--ink-2)' }}>
+                      {githubUpdate?.updateAvailable
+                        ? `v${githubUpdate.latestVersion} ready — install here & friends sync automatically`
+                        : `Up to date • Served ${diagnostics.peerUpdatesServedCount} Wi-Fi patches`}
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    style={{ minHeight: 32, padding: '5px 10px', fontSize: '0.74rem' }}
+                    disabled={checkingGitHub || isBusyUpdating}
+                    onClick={onCheckGitHub}
+                  >
+                    <RefreshCw size={12} />
+                    {checkingGitHub ? 'Checking...' : 'Check'}
+                  </button>
+                  {githubUpdate?.updateAvailable && (
                     <button
                       type="button"
-                      className="btn btn-ghost"
-                      style={{ minHeight: 32, padding: '5px 10px', fontSize: '0.74rem' }}
-                      disabled={checkingGitHub || isBusyUpdating}
-                      onClick={onCheckGitHub}
+                      className="btn btn-primary"
+                      style={{ minHeight: 32, padding: '5px 11px', fontSize: '0.74rem' }}
+                      disabled={isBusyUpdating}
+                      onClick={() => onApplyGitHubUpdate(githubUpdate)}
                     >
-                      <RefreshCw size={12} />
-                      {checkingGitHub ? 'Checking...' : 'Check'}
+                      Install v{githubUpdate.latestVersion}
                     </button>
-                    {githubUpdate?.updateAvailable && (
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        style={{ minHeight: 32, padding: '5px 11px', fontSize: '0.74rem' }}
-                        disabled={isBusyUpdating}
-                        onClick={() => onApplyGitHubUpdate(githubUpdate)}
-                      >
-                        Update v{githubUpdate.latestVersion}
-                      </button>
-                    )}
-                  </div>
+                  )}
                 </div>
               </div>
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={`btn ${draft.reducedMotion ? 'btn-warm' : 'btn-ghost'}`}
-              style={{ fontSize: '0.78rem' }}
-              onClick={() => setDraft({ ...draft, reducedMotion: !draft.reducedMotion })}
-            >
-              Reduced Motion: {draft.reducedMotion ? 'ON' : 'OFF'}
-            </button>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              paddingTop: 2
+            }}
+          >
+            <label className="lf-switch-row" style={{ gap: 10 }}>
+              <input
+                type="checkbox"
+                className="lf-switch"
+                {...({ switch: '' } as Record<string, string>)}
+                checked={draft.reducedMotion}
+                onChange={(e) => setDraft({ ...draft, reducedMotion: e.target.checked })}
+              />
+              <span style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--ink-2)' }}>
+                Reduced Motion
+              </span>
+            </label>
+
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-ghost" style={{ fontSize: '0.78rem' }} onClick={onExportBackup}>
+              <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: '0.77rem' }} onClick={onExportBackup}>
                 <HardDriveDownload size={13} />
                 Backup
               </button>
-              <button type="button" className="btn btn-ghost" style={{ fontSize: '0.78rem' }} onClick={onImportBackup}>
+              <button type="button" className="btn btn-ghost" style={{ minHeight: 34, fontSize: '0.77rem' }} onClick={onImportBackup}>
                 <Upload size={13} />
                 Restore
               </button>

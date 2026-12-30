@@ -200,7 +200,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 1080,
     minHeight: 700,
-    backgroundColor: '#060911',
+    backgroundColor: '#0A0B0E',
     frame: false,
     titleBarStyle: 'hidden',
     icon: fs.existsSync(iconPath) ? iconPath : undefined,

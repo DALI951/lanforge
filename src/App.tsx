@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Gamepad2,
   Minus,
@@ -49,6 +49,7 @@ function enrichGamesWithBuiltIns(list: GameDefinition[]): GameDefinition[] {
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('play');
+  const stageRef = useRef<HTMLElement | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [games, setGames] = useState<GameDefinition[]>([]);
   const [peers, setPeers] = useState<LanPeerInfo[]>([]);
@@ -69,7 +70,7 @@ export const App: React.FC = () => {
     setToast(msg);
     setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 3200);
+    }, 3000);
   }, []);
 
   const isBusyUpdating = Boolean(
@@ -115,6 +116,11 @@ export const App: React.FC = () => {
       unsubProgress();
     };
   }, []);
+
+  // Reset stage scroll position whenever switching primary views
+  useEffect(() => {
+    stageRef.current?.scrollTo({ top: 0 });
+  }, [tab]);
 
   // Global Ctrl+K quick launcher
   useEffect(() => {
@@ -231,10 +237,10 @@ export const App: React.FC = () => {
   const commandActions: CommandAction[] = useMemo(() => {
     const base: CommandAction[] = [
       { id: 'host', label: 'Host a New Wi-Fi Room', section: 'LAN', hint: '1–10P', run: () => openHostModal() },
-      { id: 'nav-play', label: 'Go to Wi-Fi Hosts', section: 'Navigation', run: () => setTab('play') },
-      { id: 'nav-vault', label: 'Go to Games Library', section: 'Navigation', run: () => setTab('vault') },
+      { id: 'nav-play', label: 'Go to Live LAN Radar', section: 'Navigation', run: () => setTab('play') },
+      { id: 'nav-vault', label: `Browse All ${games.length} Games`, section: 'Navigation', run: () => setTab('vault') },
       { id: 'import-pack', label: 'Add New Game Pack (.zip)', section: 'Games', run: () => handleImportGamePack() },
-      { id: 'profile', label: 'Edit Player Name & Wi-Fi Sync', section: 'Settings', run: () => setProfileModalOpen(true) }
+      { id: 'profile', label: 'Player Profile & Wi-Fi Sync', section: 'Settings', run: () => setProfileModalOpen(true) }
     ];
     if (diagnostics?.isOwnerEdition) {
       base.push({
@@ -258,40 +264,93 @@ export const App: React.FC = () => {
   }, [games, diagnostics?.isOwnerEdition, openHostModal, handleImportGamePack, handleCheckGitHub]);
 
   const reducedMotion = Boolean(profile?.reducedMotion);
+  const inLiveMatch = Boolean(activeRoom && activeRoom.status === 'playing' && tab === 'lobby');
 
   return (
     <div className={`app-shell ${reducedMotion ? 'reduced-motion' : ''}`}>
-      {/* Custom Frameless Titlebar */}
+      {/* Top Frameless Command Titlebar */}
       <header className="titlebar">
         <div className="titlebar-left">
           <div className="app-brand">
-            <img src="./icon.png" alt="" />
-            <span className="app-brand-name">LANFORGE</span>
+            <span className="app-brand-mark">
+              <img src="./icon.png" alt="" />
+            </span>
+            <span className="app-brand-name">
+              LAN<span>FORGE</span>
+            </span>
           </div>
+
           <span className={`ver-pill tabular ${diagnostics?.usingHotOverlay ? 'is-overlay' : ''}`}>
-            v{diagnostics?.appVersion || '2.1.0'}
-            {diagnostics?.isOwnerEdition ? ' • OWNER' : ''}
+            v{diagnostics?.appVersion || '2.5.0'}
           </span>
+
+          {diagnostics?.isOwnerEdition && (
+            <span className="ver-pill is-owner">OWNER</span>
+          )}
         </div>
 
-        <div className="titlebar-center no-drag">
-          <button type="button" className="cmd-trigger" onClick={() => setCmdOpen(true)}>
+        {/* Center Segmented Navigation Deck */}
+        <nav className="titlebar-center no-drag" aria-label="Primary navigation">
+          <div className="top-nav-deck" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'play'}
+              className={`top-nav-tab ${tab === 'play' ? 'is-active' : ''}`}
+              onClick={() => setTab('play')}
+            >
+              <Radio size={14} className="top-nav-icon" />
+              <span>Live LAN</span>
+              <span className={`top-nav-count tabular ${activeHostsCount > 0 ? 'is-live' : ''}`}>
+                {activeHostsCount}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === 'vault'}
+              className={`top-nav-tab ${tab === 'vault' ? 'is-active' : ''}`}
+              onClick={() => setTab('vault')}
+            >
+              <Gamepad2 size={14} className="top-nav-icon" />
+              <span>Games</span>
+              <span className="top-nav-count tabular">{games.length}</span>
+            </button>
+
+            {activeRoom && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'lobby'}
+                className={`top-nav-tab ${tab === 'lobby' ? 'is-active' : ''}`}
+                onClick={() => setTab('lobby')}
+              >
+                <Users size={14} className="top-nav-icon" />
+                <span>{activeRoom.status === 'playing' ? 'In Match' : 'Lobby'}</span>
+                <span className="top-nav-count is-live tabular">
+                  {activeRoom.players.length}/{activeRoom.maxPlayers}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="cmd-trigger"
+            onClick={() => setCmdOpen(true)}
+            title="Quick search games & actions (Ctrl+K)"
+          >
             <Search size={13} />
-            <span>Search games or hosts...</span>
             <span className="kbd">Ctrl K</span>
           </button>
-        </div>
+        </nav>
 
         <div className="titlebar-right no-drag">
           {diagnostics?.isOwnerEdition && githubUpdate?.updateAvailable && (
             <button
               type="button"
-              className="update-alert-pill"
-              style={{
-                borderColor: 'rgba(56, 189, 248, 0.6)',
-                background: 'rgba(56, 189, 248, 0.18)',
-                color: '#BAE6FD'
-              }}
+              className="update-alert-pill is-owner-update"
               disabled={isBusyUpdating}
               onClick={() => handleApplyGitHubUpdate(githubUpdate)}
             >
@@ -309,34 +368,6 @@ export const App: React.FC = () => {
             >
               <Zap size={12} />
               Sync v{newerPeer.appVersion}
-            </button>
-          )}
-
-          {profile && (
-            <button
-              type="button"
-              className="cmd-trigger"
-              style={{ padding: '4px 10px 4px 5px', gap: 7, color: 'var(--ink-1)' }}
-              onClick={() => setProfileModalOpen(true)}
-              title="Click to change your player name"
-            >
-              <span
-                style={{
-                  width: 20,
-                  height: 20,
-                  borderRadius: 6,
-                  background: profile.avatarColor,
-                  color: '#060911',
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontFamily: 'var(--font-display)',
-                  fontWeight: 900,
-                  fontSize: '0.62rem'
-                }}
-              >
-                {profile.avatarBadge}
-              </span>
-              <span style={{ fontWeight: 700, fontSize: '0.76rem' }}>{profile.displayName}</span>
             </button>
           )}
 
@@ -360,7 +391,7 @@ export const App: React.FC = () => {
               onClick={() => window.lanforge?.windowControls.toggleMaximize()}
               aria-label="Maximize"
             >
-              <Square size={12} />
+              <Square size={11} />
             </button>
             <button
               type="button"
@@ -374,91 +405,87 @@ export const App: React.FC = () => {
         </div>
       </header>
 
-      {/* Main Split Workspace */}
+      {/* Main Split Workspace: Slim 68px Tactical Dock + Full-Bleed Stage */}
       <div className="workspace">
-        <aside className="rail">
-          <div>
-            <div className="rail-section-label">LAN PARTY</div>
-            <nav className="rail-nav" aria-label="Main navigation">
-              <button
-                type="button"
-                className={`rail-item ${tab === 'play' ? 'is-active' : ''}`}
-                onClick={() => setTab('play')}
-              >
-                <span className="rail-item-left">
-                  <Radio size={17} />
-                  <span>Wi-Fi Hosts</span>
-                </span>
-                <span className={`rail-badge tabular ${activeHostsCount > 0 ? 'is-live' : ''}`}>
-                  {activeHostsCount}
-                </span>
-              </button>
-
-              {activeRoom && (
-                <button
-                  type="button"
-                  className={`rail-item ${tab === 'lobby' ? 'is-active' : ''}`}
-                  onClick={() => setTab('lobby')}
-                >
-                  <span className="rail-item-left">
-                    <Users size={17} />
-                    <span>Active Lobby</span>
-                  </span>
-                  <span className="rail-badge is-live tabular">
-                    {activeRoom.players.length}/{activeRoom.maxPlayers}
-                  </span>
-                </button>
+        <aside className="dock" aria-label="Quick navigation dock">
+          <div className="dock-group">
+            <button
+              type="button"
+              className={`dock-btn ${tab === 'play' ? 'is-active' : ''}`}
+              onClick={() => setTab('play')}
+              title="Live LAN Radar & Hosts"
+              aria-label="Live LAN Radar"
+            >
+              <Radio size={20} />
+              {activeHostsCount > 0 && (
+                <span className="dock-pip tabular">{activeHostsCount}</span>
               )}
-
-              <button
-                type="button"
-                className={`rail-item ${tab === 'vault' ? 'is-active' : ''}`}
-                onClick={() => setTab('vault')}
-              >
-                <span className="rail-item-left">
-                  <Gamepad2 size={17} />
-                  <span>Games</span>
-                </span>
-                <span className="rail-badge tabular">{games.length}</span>
-              </button>
-            </nav>
+            </button>
 
             <button
               type="button"
-              className="btn btn-primary rail-host-cta"
-              onClick={() => openHostModal()}
+              className={`dock-btn ${tab === 'vault' ? 'is-active' : ''}`}
+              onClick={() => setTab('vault')}
+              title={`Game Vault (${games.length} Games)`}
+              aria-label="Game Vault"
             >
-              <Plus size={16} />
-              Host Wi-Fi Room
+              <Gamepad2 size={20} />
+            </button>
+
+            {activeRoom && (
+              <button
+                type="button"
+                className={`dock-btn ${tab === 'lobby' ? 'is-active' : ''}`}
+                onClick={() => setTab('lobby')}
+                title={`Active Room: ${activeRoom.roomName}`}
+                aria-label="Active Lobby"
+              >
+                <Users size={20} />
+                <span className="dock-pip tabular">{activeRoom.players.length}</span>
+              </button>
+            )}
+
+            <div className="dock-divider" />
+
+            <button
+              type="button"
+              className="dock-btn is-forge-cta"
+              onClick={() => openHostModal()}
+              title="Host a New Wi-Fi Room"
+              aria-label="Host a New Wi-Fi Room"
+            >
+              <Plus size={22} strokeWidth={2.6} />
             </button>
           </div>
 
-          {profile && (
-            <div
-              className="rail-profile"
-              role="button"
-              tabIndex={0}
+          <div className="dock-group">
+            <button
+              type="button"
+              className="dock-btn"
               onClick={() => setProfileModalOpen(true)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') setProfileModalOpen(true);
-              }}
-              title="Edit player name and Wi-Fi auto-update settings"
+              title="Player Profile & Wi-Fi Sync Settings"
+              aria-label="Settings"
             >
-              <span className="avatar-circle" style={{ background: profile.avatarColor }}>
-                {profile.avatarBadge}
-              </span>
-              <div className="profile-meta">
-                <div className="profile-name">{profile.displayName}</div>
-                <div className="profile-sub">
-                  {profile.autoUpdateFromLan ? 'Auto Wi-Fi Sync ON' : 'Wi-Fi Sync Manual'}
-                </div>
-              </div>
-              <Settings size={15} color="#8898B6" />
-            </div>
-          )}
+              <Settings size={19} />
+            </button>
+
+            {profile && (
+              <button
+                type="button"
+                className="dock-avatar-btn"
+                onClick={() => setProfileModalOpen(true)}
+                title={`${profile.displayName} — Click to edit profile`}
+                aria-label={`Player profile: ${profile.displayName}`}
+              >
+                <span className="avatar-circle" style={{ background: profile.avatarColor }}>
+                  {profile.avatarBadge}
+                </span>
+              </button>
+            )}
+          </div>
         </aside>
 
-        <main className="stage">
+        <main ref={stageRef} className="stage" style={inLiveMatch ? { padding: '14px 18px' } : undefined}>
           {tab === 'play' && (
             <LanBrowserView
               peers={peers}
@@ -479,6 +506,7 @@ export const App: React.FC = () => {
               onUpdateFromPeer={handleUpdateFromPeer}
               onApplyGitHubUpdate={handleApplyGitHubUpdate}
               onNavigateVault={() => setTab('vault')}
+              onCopyNotice={showToast}
             />
           )}
 
@@ -526,6 +554,10 @@ export const App: React.FC = () => {
               onToggleReady={() => window.lanforge.lan.toggleReady()}
               onSetTeam={(tm) => window.lanforge.lan.setTeam(tm)}
               onSendChat={(txt) => window.lanforge.lan.sendChat(txt)}
+              onCopyAddress={(addr) => {
+                navigator.clipboard?.writeText(addr).catch(() => {});
+                showToast(`Copied ${addr}`);
+              }}
             />
           )}
         </main>
