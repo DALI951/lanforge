@@ -17,14 +17,18 @@ export class BlastAudio {
   }
 
   unlock(): void {
-    if (this.muted) return;
+    if (this.muted || typeof window === 'undefined') return;
     if (!this.ctx) {
       const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
-      this.ctx = new AC();
-      this.buildNoiseBuffer();
+      try {
+        this.ctx = new AC();
+        this.buildNoiseBuffer();
+      } catch {
+        this.ctx = null;
+      }
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
   }

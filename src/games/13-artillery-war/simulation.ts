@@ -654,11 +654,18 @@ export class ArtillerySimulation {
       this.waterLevel = Math.max(this.targetWaterLevel, this.waterLevel - 28 * safeDt);
     }
 
-    // Decay visual flashes
+    // Decay visual flashes & track recent-hit attribution window
     for (const t of this.tanks) {
       if (t.recoil > 0) t.recoil = Math.max(0, t.recoil - safeDt * 4.5);
       if (t.hitFlash > 0) t.hitFlash = Math.max(0, t.hitFlash - safeDt * 3.5);
       if (t.jetpackFuel > 0) t.jetpackFuel = Math.max(0, t.jetpackFuel - safeDt);
+      if (t.lastAttackerId) {
+        t.lastHitAge = (t.lastHitAge ?? 0) + safeDt;
+        if (t.lastHitAge > 6.5) {
+          t.lastAttackerId = null;
+          t.lastHitAge = 0;
+        }
+      }
     }
 
     this.updateJets(safeDt);
@@ -1117,6 +1124,8 @@ export class ArtillerySimulation {
     const attacker = this.tanks.find((x) => x.id === attackerId);
     if (attacker && attacker.id !== victim.id) {
       attacker.damageDealt += dmg;
+      victim.lastAttackerId = attacker.id;
+      victim.lastHitAge = 0;
     }
 
     this.emitFx({
@@ -1212,7 +1221,7 @@ export class ArtillerySimulation {
             if (fallDmg > 0) {
               t.hp = Math.max(0, t.hp - fallDmg);
               this.emitFx({ kind: 'damage', x: t.x, y: t.y - 22, text: `FALL -${fallDmg}`, color: '#FDBA74' });
-              if (t.hp <= 0) this.killTank(t, null, false);
+              if (t.hp <= 0) this.killTank(t, t.lastAttackerId ?? null, false);
             }
           }
           t.vx *= 0.2;
@@ -1237,9 +1246,9 @@ export class ArtillerySimulation {
 
       t.slopeAngle = this.terrain.getSlopeAngle(t.x, t.y + TANK_RADIUS - 2);
 
-      // Drowning check
+      // Drowning check (credit recent enemy knockback!)
       if (t.y + 4 >= this.waterLevel) {
-        this.killTank(t, null, true);
+        this.killTank(t, t.lastAttackerId ?? null, true);
       }
     }
   }

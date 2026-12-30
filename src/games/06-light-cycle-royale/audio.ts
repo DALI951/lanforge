@@ -44,7 +44,7 @@ export class LightCycleAudio {
         this.initEngineHum();
       }
       if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+        void this.ctx.resume().catch(() => {});
       }
     } catch {
       // Gracefully ignore audio unavailability in headless environments

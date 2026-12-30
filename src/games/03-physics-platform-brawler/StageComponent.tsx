@@ -290,15 +290,26 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       inp.up = false;
       inp.down = false;
       inp.attack = false;
+      pendingEdgeRef.current.jump = false;
+      pendingEdgeRef.current.attack = false;
+      pendingEdgeRef.current.alt = false;
+      pendingEdgeRef.current.pickup = false;
+      pendingEdgeRef.current.roll = false;
+    };
+
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (e.button === 0) localInputRef.current.attack = false;
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('pointerup', onWindowPointerUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pointerup', onWindowPointerUp);
     };
   }, [handleHostRematch]);
 
@@ -361,17 +372,17 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let dpr = Math.min(1.5, window.devicePixelRatio || 1);
     let viewW = 1280;
     let viewH = 720;
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
       viewW = rect.width;
       viewH = rect.height;
       canvas.width = Math.round(rect.width * dpr);
@@ -391,8 +402,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       const ax = aimScreenRef.current.x;
       const ay = aimScreenRef.current.y;
       if (me && ax !== null && ay !== null) {
-        const rect = canvas.getBoundingClientRect();
-        const pt = clientToArenaCoords(rect.left + ax, rect.top + ay, rect);
+        // Compute directly from cached viewW/viewH to avoid per-frame DOM layout reflow!
+        const pt = clientToArenaCoords(ax, ay, { left: 0, top: 0, width: viewW, height: viewH } as DOMRect);
         const cx = me.x + me.w * 0.5;
         const cy = me.y + me.h * 0.5 - 4;
         return Math.atan2(pt.y - cy, pt.x - cx);

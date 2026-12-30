@@ -34,6 +34,7 @@ export const TriviaStage: React.FC<TriviaStageProps> = ({
   useEffect(() => {
     if (phase !== 'active' || locked) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       const k = e.key.toLowerCase();

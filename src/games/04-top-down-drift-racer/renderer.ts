@@ -104,7 +104,7 @@ export class DriftRenderer {
     val = 1,
     color = '#38BDF8'
   ): void {
-    if (this.particles.length > 360) return;
+    if (this.particles.length > 260) return;
 
     if (kind === 'bump' || kind === 'wall') {
       const count = kind === 'bump' ? 10 : 7;
@@ -521,7 +521,7 @@ export class DriftRenderer {
       this.prevTires.set(car.id, { lx, ly, rx: rtx, ry: rty, tier: car.driftTier });
 
       // Drift smoke puffs + tier charge sparks!
-      if (leaveSkid && Math.random() < dt * 28 && this.particles.length < 340) {
+      if (leaveSkid && Math.random() < dt * 24 && this.particles.length < 240) {
         const useLeft = Math.random() < 0.5;
         const px = useLeft ? lx : rtx;
         const py = useLeft ? ly : rty;
@@ -558,7 +558,7 @@ export class DriftRenderer {
       }
 
       // Nitro / mini-turbo exhaust embers
-      if ((car.nitroActive || car.miniTurboTimer > 0) && Math.random() < dt * 36 && this.particles.length < 360) {
+      if ((car.nitroActive || car.miniTurboTimer > 0) && Math.random() < dt * 30 && this.particles.length < 260) {
         const ex = car.x - cos * 22 + (Math.random() - 0.5) * 10;
         const ey = car.y - sin * 22 + (Math.random() - 0.5) * 10;
         this.particles.push({
@@ -934,14 +934,14 @@ export class DriftRenderer {
     ctx.fillRect(19, -9.5, 3, 5);
     ctx.fillRect(19, 4.5, 3, 5);
 
-    // Glowing Crimson Brake / Drift Taillights
+    // Glowing Crimson Brake / Drift Taillights (layered alpha glow, zero shadowBlur)
     if (car.braking || car.drifting) {
+      ctx.fillStyle = 'rgba(255, 42, 95, 0.32)';
+      ctx.fillRect(-25.5, -12, 8, 10);
+      ctx.fillRect(-25.5, 2, 8, 10);
       ctx.fillStyle = '#FF2A5F';
-      ctx.shadowColor = '#FF2A5F';
-      ctx.shadowBlur = 10;
       ctx.fillRect(-22.5, -9.5, 3, 5);
       ctx.fillRect(-22.5, 4.5, 3, 5);
-      ctx.shadowBlur = 0;
     } else {
       ctx.fillStyle = 'rgba(244,63,94,0.65)';
       ctx.fillRect(-22.5, -9, 2.5, 4.5);

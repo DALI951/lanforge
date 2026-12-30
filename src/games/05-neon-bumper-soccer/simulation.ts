@@ -379,7 +379,7 @@ export class SoccerSimulation {
           yOff = (col === 0 ? -1 : 1) * (105 + row * 48);
         }
 
-        car.x = isCyan ? W * 0.5 - xOff : W * 0.5 + xOff;
+        car.x = clamp(isCyan ? W * 0.5 - xOff : W * 0.5 + xOff, 72, W - 72);
         car.y = clamp(cy + yOff, 92, H - 92);
         car.vx = 0;
         car.vy = 0;
@@ -863,10 +863,15 @@ export class SoccerSimulation {
               a.vy -= imp * ny;
               b.vx += imp * nx;
               b.vy += imp * ny;
-              const spd = Math.hypot(a.vx, a.vy);
-              if (spd > BALL_MAX_SPEED) {
-                a.vx = (a.vx / spd) * BALL_MAX_SPEED;
-                a.vy = (a.vy / spd) * BALL_MAX_SPEED;
+              const spdA = Math.hypot(a.vx, a.vy);
+              if (spdA > BALL_MAX_SPEED) {
+                a.vx = (a.vx / spdA) * BALL_MAX_SPEED;
+                a.vy = (a.vy / spdA) * BALL_MAX_SPEED;
+              }
+              const spdB = Math.hypot(b.vx, b.vy);
+              if (spdB > BALL_MAX_SPEED) {
+                b.vx = (b.vx / spdB) * BALL_MAX_SPEED;
+                b.vy = (b.vy / spdB) * BALL_MAX_SPEED;
               }
             }
           }

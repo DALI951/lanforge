@@ -198,6 +198,9 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
   }, [getActiveState]);
 
   const spawnShockwave = useCallback((x: number, y: number, color: string, maxRadius = 92, lineWidth = 4) => {
+    if (shockwavesRef.current.length >= 36) {
+      shockwavesRef.current.shift();
+    }
     shockwavesRef.current.push({
       x,
       y,
@@ -231,6 +234,9 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
   }, []);
 
   const spawnFloater = useCallback((x: number, y: number, text: string, color: string) => {
+    if (floatersRef.current.length >= 24) {
+      floatersRef.current.shift();
+    }
     floatersRef.current.push({
       x,
       y,
@@ -747,7 +753,7 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
         if (cv) {
           const rect = cv.getBoundingClientRect();
           if (rect.width > 10 && rect.height > 10) {
-            const dpr = Math.min(window.devicePixelRatio || 1, 2);
+            const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
             const tw = Math.round(rect.width * dpr);
             const th = Math.round(rect.height * dpr);
             if (cv.width !== tw || cv.height !== th) {
@@ -816,7 +822,17 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
       else if (e.key === '2') setDispatchRatio(0.5);
       else if (e.key === '3') setDispatchRatio(0.75);
       else if (e.key === '4') setDispatchRatio(1.0);
-      else if (e.code === 'Space' || e.key.toLowerCase() === 'a') {
+      else if (e.code === 'ArrowUp' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        const idx = DISPATCH_RATIOS.findIndex((r) => Math.abs(r - dispatchRatioRef.current) < 0.01);
+        const cur = idx >= 0 ? idx : 1;
+        setDispatchRatio(DISPATCH_RATIOS[Math.min(DISPATCH_RATIOS.length - 1, cur + 1)]);
+      } else if (e.code === 'ArrowDown' || e.code === 'ArrowLeft') {
+        e.preventDefault();
+        const idx = DISPATCH_RATIOS.findIndex((r) => Math.abs(r - dispatchRatioRef.current) < 0.01);
+        const cur = idx >= 0 ? idx : 1;
+        setDispatchRatio(DISPATCH_RATIOS[Math.max(0, cur - 1)]);
+      } else if (e.code === 'Space' || e.key.toLowerCase() === 'a') {
         e.preventDefault();
         const st = getActiveState();
         if (!st) return;
@@ -1043,15 +1059,22 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
     dragOriginPlanetRef.current = -1;
   };
 
-  const handleWheel = (ev: React.WheelEvent<HTMLCanvasElement>) => {
-    ev.preventDefault();
-    const idx = DISPATCH_RATIOS.findIndex((r) => Math.abs(r - dispatchRatioRef.current) < 0.01);
-    const cur = idx >= 0 ? idx : 1;
-    const nextIdx = ev.deltaY < 0
-      ? Math.min(DISPATCH_RATIOS.length - 1, cur + 1)
-      : Math.max(0, cur - 1);
-    setDispatchRatio(DISPATCH_RATIOS[nextIdx]);
-  };
+  // Non-passive wheel listener so adjusting dispatch ratio never triggers passive preventDefault warnings
+  useEffect(() => {
+    const cv = canvasRef.current;
+    if (!cv) return;
+    const onWheel = (ev: WheelEvent) => {
+      ev.preventDefault();
+      const idx = DISPATCH_RATIOS.findIndex((r) => Math.abs(r - dispatchRatioRef.current) < 0.01);
+      const cur = idx >= 0 ? idx : 1;
+      const nextIdx = ev.deltaY < 0
+        ? Math.min(DISPATCH_RATIOS.length - 1, cur + 1)
+        : Math.max(0, cur - 1);
+      setDispatchRatio(DISPATCH_RATIOS[nextIdx]);
+    };
+    cv.addEventListener('wheel', onWheel, { passive: false });
+    return () => cv.removeEventListener('wheel', onWheel);
+  }, []);
 
   // Sorted live leaderboard
   const sortedRoster = useMemo(() => {
@@ -1123,7 +1146,6 @@ export const SwarmRtsStage: React.FC<BuiltInGameProps> = ({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerCancel}
-        onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
 

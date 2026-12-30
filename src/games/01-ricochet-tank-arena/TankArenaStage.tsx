@@ -196,7 +196,13 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       else if (ev.kind === 'dash') audio.playDash();
       else if (ev.kind === 'emp') audio.playEmp();
       else if (ev.kind === 'mine-arm') audio.playMineArm();
-      else if (ev.kind === 'round-start') audio.playRoundStart();
+      else if (ev.kind === 'round-start') {
+        if (ev.round === 1 && !isHost) {
+          clientKillFeed = [];
+          renderer.resetFx();
+        }
+        audio.playRoundStart();
+      }
       else if (ev.kind === 'match-end') audio.playVictory();
       else if (ev.kind === 'kill' && !isHost) {
         clientKillFeed.unshift(ev.item);
@@ -222,6 +228,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
           });
         } else if (pkt.t === 'rq') {
           lan?.sendGamePacket(sim.getMazePacket());
+          lan?.sendGamePacket(sim.getSnapshotPacket());
         }
         return;
       }
@@ -298,16 +305,16 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     canvas?.addEventListener('mousedown', onMouseDown);
     window.addEventListener('mouseup', onMouseUp);
 
-    // ResizeObserver for crisp DPR-aware canvas (capped at DPR 2)
+    // ResizeObserver for crisp DPR-aware canvas (capped at DPR 1.5 for smooth 60fps+)
     let viewW = 900;
     let viewH = 540;
-    let dpr = Math.min(2, window.devicePixelRatio || 1);
+    let dpr = Math.min(1.5, window.devicePixelRatio || 1);
     const resize = () => {
       if (!wrapRef.current || !canvasRef.current) return;
       const r = wrapRef.current.getBoundingClientRect();
       viewW = Math.max(320, Math.floor(r.width));
       viewH = Math.max(240, Math.floor(r.height));
-      dpr = Math.min(2, window.devicePixelRatio || 1);
+      dpr = Math.min(1.5, window.devicePixelRatio || 1);
       canvasRef.current.width = Math.floor(viewW * dpr);
       canvasRef.current.height = Math.floor(viewH * dpr);
     };
@@ -345,6 +352,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         aimAngle = Math.atan2(worldMy - originY, worldMx - originX);
       } else if (style === 'hull' && selfTank) {
         aimAngle = selfTank.hullAngle;
+      } else if (Math.hypot(mvx, mvy) > 0.2) {
+        aimAngle = Math.atan2(mvy, mvx);
       }
 
       return {
@@ -642,7 +651,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
 
       // Render canvas
       renderer.update(rawDt, renderTanks);
-      const ctx = canvasRef.current?.getContext('2d');
+      const ctx = canvasRef.current?.getContext('2d', { alpha: false });
       if (ctx) {
         viewTransformRef.current = renderer.render(
           ctx,
@@ -770,6 +779,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       canvas?.removeEventListener('mousemove', onMouseMove);
       canvas?.removeEventListener('mousedown', onMouseDown);
       window.removeEventListener('mouseup', onMouseUp);
+      audio.dispose();
       simRef.current = null;
     };
   }, [room.roomId, room.isHost, room.selfPlayerId, room.gameId, room.mode, room.settings.scoreLimit, room.settings.bounces, room.settings.suddenDeath]);

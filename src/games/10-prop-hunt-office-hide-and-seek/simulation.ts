@@ -146,6 +146,13 @@ export class PropHuntSimulation {
         prev.isHost = lp.isHost;
         next.push(prev);
       } else {
+        const spawn = this.map.hiderSpawns[next.length % Math.max(1, this.map.hiderSpawns.length)] ?? { x: 200, y: 200 };
+        const joiningMidHunt = this.phase === 'hunt' || this.phase === 'round_end';
+        const defaultPropId =
+          this.config.mode === 'Tiny Props Only'
+            ? getDefaultTinyPropForMap(this.config.mapName)
+            : getDefaultSmallPropForMap(this.config.mapName);
+        const defaultProp = getPropDef(defaultPropId);
         next.push({
           id: lp.id,
           name: lp.name,
@@ -153,20 +160,20 @@ export class PropHuntSimulation {
           badge: lp.avatarBadge,
           isBot: lp.isBot,
           isHost: lp.isHost,
-          role: 'hider',
-          originalRole: 'hider',
-          x: 200,
-          y: 200,
+          role: joiningMidHunt ? 'spectator' : 'hider',
+          originalRole: joiningMidHunt ? 'spectator' : 'hider',
+          x: spawn.x,
+          y: spawn.y,
           vx: 0,
           vy: 0,
           angle: 0,
-          propDefId: getDefaultSmallPropForMap(this.config.mapName),
+          propDefId: defaultPropId,
           propAngle: 0,
           locked: false,
-          hp: 70,
-          maxHp: 70,
+          hp: defaultProp.hp,
+          maxHp: defaultProp.hp,
           score: 0,
-          alive: true,
+          alive: !joiningMidHunt,
           spottedTimer: 0,
           tauntCooldown: 0,
           autoTauntTimer: AUTO_TAUNT_INTERVAL,
@@ -356,6 +363,7 @@ export class PropHuntSimulation {
   }
 
   private addCallout(x: number, y: number, text: string, color: string): void {
+    if (this.callouts.length >= 32) this.callouts.shift();
     this.callouts.push({ id: this.effectId++, x, y, text, color, age: 0, maxAge: 1.15 });
   }
 
@@ -558,10 +566,17 @@ export class PropHuntSimulation {
         }
       }
 
-      // Check victory condition: all hiders caught!
+      // Check victory conditions: all hiders caught OR all seekers disconnected!
       const aliveHiders = this.players.filter((p) => p.role === 'hider' && p.alive).length;
       if (aliveHiders === 0) {
         this.finishRound('seekers', 'All hidden props were scanned and tagged!');
+      } else {
+        const activeSeekers = this.players.filter(
+          (p) => (p.role === 'seeker' && p.alive) || p.respawnTimer > 0
+        ).length;
+        if (activeSeekers === 0) {
+          this.finishRound('hiders', 'All Seekers disconnected — Hiders win by default!');
+        }
       }
     }
   }
@@ -677,6 +692,7 @@ export class PropHuntSimulation {
       p.roundStats.scoreGained += TAUNT_BONUS_SCORE;
     }
 
+    if (this.ripples.length >= 24) this.ripples.shift();
     this.ripples.push({
       id: this.effectId++,
       x: p.x,
@@ -745,7 +761,8 @@ export class PropHuntSimulation {
     if (hitHider && (!hitProp || hiderDist <= propDist + 4)) {
       const ex = ox + dx * hiderDist;
       const ey = oy + dy * hiderDist;
-      this.beams.push({ id: this.effectId++, x1: ox, y1: oy, x2: ex, y2: ey, hitKind: 'hider', age: 0, maxAge: 0.24, ownerId: seeker.id });
+      if (this.beams.length >= 24) this.beams.shift();
+    this.beams.push({ id: this.effectId++, x1: ox, y1: oy, x2: ex, y2: ey, hitKind: 'hider', age: 0, maxAge: 0.24, ownerId: seeker.id });
 
       hitHider.hp = Math.max(0, hitHider.hp - BLASTER_DAMAGE);
       hitHider.hitFlash = 1;
@@ -854,6 +871,7 @@ export class PropHuntSimulation {
 
     const targetAngle = Math.atan2(nearest.y - seeker.y, nearest.x - seeker.x);
     const meters = Math.max(1, Math.round(bestDist / 22));
+    if (this.radars.length >= 12) this.radars.shift();
     this.radars.push({
       id: this.effectId++,
       ownerId: seeker.id,

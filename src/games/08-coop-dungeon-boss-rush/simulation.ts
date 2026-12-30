@@ -215,6 +215,12 @@ export class DungeonSimulation {
           hero.x = ARENA_W * 0.5 + (Math.random() - 0.5) * 140;
           hero.y = ARENA_H - 180;
           hero.iFrames = 1.5;
+        } else if (this.phase === 'relic_draft') {
+          hero.draftOptions = rollRelicDraft(hero.relics, () => Math.random());
+          hero.draftPicked = hero.isBot;
+          if (hero.isBot && hero.draftOptions[0]) {
+            this.applyRelicToHero(hero, hero.draftOptions[0]);
+          }
         }
         this.heroes.push(hero);
       }
@@ -312,7 +318,7 @@ export class DungeonSimulation {
     h.radius = def.radius;
     h.maxHp = def.maxHp;
     h.hp = def.maxHp;
-    if (lock) h.lockedClass = true;
+    h.lockedClass = lock;
     this.emitSfx('shield');
 
     // If all human players locked class, launch right away!
@@ -649,7 +655,7 @@ export class DungeonSimulation {
     // Revive downed ally (Hold E)
     if ((input.bits & IN_REVIVE) !== 0 && this.revivesLeft > 0) {
       const downed = this.heroes.find(
-        (t) => t.id !== h.id && t.status === 'downed' && Math.hypot(t.x - h.x, t.y - h.y) <= 72
+        (t) => t.id !== h.id && t.status === 'downed' && Math.hypot(t.x - h.x, t.y - h.y) <= 88
       );
       if (downed) {
         const revSpeed = 1 + (h.relics.revive_shield ?? 0) * 0.25;
@@ -1276,7 +1282,10 @@ export class DungeonSimulation {
       );
     }
 
-    // Phase checks
+    this.checkBossPhase(b);
+  }
+
+  private checkBossPhase(b: SimBoss): void {
     const def = BOSS_LIST[this.bossIdx];
     const ratio = b.hp / Math.max(1, b.maxHp);
     const targetPhase =
@@ -1339,7 +1348,7 @@ export class DungeonSimulation {
         b.hp = Math.max(0, b.hp - arcDmg);
         attacker.damageDealt += arcDmg;
         this.emitTxt(b.x, b.y - b.radius * 0.4, `${arcDmg}`, 'crit', '#38BDF8');
-        if (b.hp <= 0) this.handleBossDeath(b);
+        this.checkBossPhase(b);
         jumped++;
       }
     }
@@ -2111,12 +2120,11 @@ export class DungeonSimulation {
       // Active sweeping beams & collapse zone ticks
       if (t.triggered && t.elapsed < t.delay + t.duration) {
         if (t.shape === 'line' && t.sweepRate && t.angle !== undefined) {
-          t.angle += t.sweepRate * dt;
           const boss = this.bosses.find((b) => b.id === t.sourceId && b.alive);
-          if (boss) {
-            t.x = boss.x;
-            t.y = boss.y;
-          }
+          if (!boss) continue; // Expire sweeping beam if source boss died
+          t.angle += t.sweepRate * dt;
+          t.x = boss.x;
+          t.y = boss.y;
           t.x2 = t.x + Math.cos(t.angle) * 1100;
           t.y2 = t.y + Math.sin(t.angle) * 1100;
           t.tickAccum += dt;
@@ -2253,7 +2261,7 @@ export class DungeonSimulation {
 
       if (z.life > 0) alive.push(z);
     }
-    this.zones = alive;
+    this.zones = alive.length > 48 ? alive.slice(alive.length - 48) : alive;
   }
 
   private updateProjectiles(dt: number): void {
@@ -2397,7 +2405,8 @@ export class DungeonSimulation {
 
       if (!consumed) alive.push(p);
     }
-    this.projs = spawned.length > 0 ? [...alive, ...spawned] : alive;
+    const merged = spawned.length > 0 ? [...alive, ...spawned] : alive;
+    this.projs = merged.length > 220 ? merged.slice(merged.length - 220) : merged;
   }
 
   private updateFrostOrbiters(dt: number): void {

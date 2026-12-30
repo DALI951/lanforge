@@ -110,7 +110,7 @@ export function ingestSimEvents(vs: VisualState, events: SimEvent[], hole: HoleD
       spawnFloater(vs, ev.x, ev.y - 18, 'MAGNET!', '#C4B5FD', 14);
     } else if (ev.kind === 'sink' || ev.kind === 'hole_in_one') {
       const isHio = ev.kind === 'hole_in_one';
-      const confettiCount = isHio ? 48 : 26;
+      const confettiCount = Math.min(isHio ? 42 : 24, Math.max(0, 200 - vs.particles.length));
       const palette = ['#2DD4BF', '#FACC15', '#F472B6', '#38BDF8', '#34D399', '#FFFFFF'];
       for (let i = 0; i < confettiCount; i++) {
         const a = Math.random() * Math.PI * 2;
@@ -156,8 +156,11 @@ function spawnBurst(
   shape: 'circle' | 'square',
   gravity = 0
 ): void {
-  for (let i = 0; i < count; i++) {
-    const a = (i / count) * Math.PI * 2 + Math.random() * 0.5;
+  const MAX_PARTICLES = 200;
+  const avail = Math.max(0, MAX_PARTICLES - vs.particles.length);
+  const n = Math.min(count, avail);
+  for (let i = 0; i < n; i++) {
+    const a = (i / Math.max(1, n)) * Math.PI * 2 + Math.random() * 0.5;
     const spd = maxSpeed * (0.35 + Math.random() * 0.65);
     vs.particles.push({
       x,
@@ -175,6 +178,7 @@ function spawnBurst(
 }
 
 function spawnFloater(vs: VisualState, x: number, y: number, text: string, color: string, size: number): void {
+  if (vs.floaters.length >= 32) vs.floaters.shift();
   vs.floaters.push({ x, y, vy: -48, text, color, life: 1.05, maxLife: 1.05, size });
 }
 

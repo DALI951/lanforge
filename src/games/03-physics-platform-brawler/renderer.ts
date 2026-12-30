@@ -331,13 +331,14 @@ function drawZonesAndHazards(ctx: CanvasRenderingContext2D, world: WorldState, t
       ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      ctx.shadowColor = '#F43F5E';
-      ctx.shadowBlur = 24;
-      ctx.strokeStyle = '#F43F5E';
-      ctx.lineWidth = 26;
+      ctx.strokeStyle = 'rgba(244,63,94,0.32)';
+      ctx.lineWidth = 42;
       ctx.beginPath();
       if (isH) { ctx.moveTo(0, ls.pos); ctx.lineTo(ARENA_W, ls.pos); }
       else { ctx.moveTo(ls.pos, 0); ctx.lineTo(ls.pos, ARENA_H); }
+      ctx.stroke();
+      ctx.strokeStyle = '#F43F5E';
+      ctx.lineWidth = 24;
       ctx.stroke();
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = 8;
@@ -458,13 +459,14 @@ function drawPlatform(
     ctx.beginPath();
     ctx.roundRect(x, y + 3, pl.w, pl.h - 3, 6);
     ctx.fill();
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.28)';
+    ctx.beginPath();
+    ctx.roundRect(x, y - pulse - 3, pl.w, 13, 6);
+    ctx.fill();
     ctx.fillStyle = '#22D3EE';
-    ctx.shadowColor = '#22D3EE';
-    ctx.shadowBlur = 12;
     ctx.beginPath();
     ctx.roundRect(x + 4, y - pulse, pl.w - 8, 7, 4);
     ctx.fill();
-    ctx.shadowBlur = 0;
   } else {
     // Solid or elevator
     ctx.fillStyle = arena.platformFill;
@@ -529,8 +531,8 @@ function drawWeaponGlyph(
       ctx.fillRect(-2, -2.5, 9, 5);
       ctx.fillStyle = '#FACC15';
       ctx.fillRect(6, -6, 3, 12);
-      ctx.shadowColor = def.color;
-      ctx.shadowBlur = 10;
+      ctx.fillStyle = `${def.color}55`;
+      ctx.fillRect(9, -4.5, 31, 9);
       ctx.fillStyle = def.color;
       ctx.beginPath();
       ctx.moveTo(9, -2.5);
@@ -539,7 +541,6 @@ function drawWeaponGlyph(
       ctx.lineTo(9, 2.5);
       ctx.closePath();
       ctx.fill();
-      ctx.shadowBlur = 0;
       break;
     case 'shotgun':
       ctx.fillStyle = '#78350F';
@@ -584,11 +585,10 @@ function drawWeaponGlyph(
     case 'freezeray':
       ctx.fillStyle = '#0F172A';
       ctx.fillRect(-2, -4.5, 18, 9);
+      ctx.fillStyle = `${def.color}44`;
+      ctx.fillRect(10, -5.5, 18, 11);
       ctx.fillStyle = def.color;
-      ctx.shadowColor = def.color;
-      ctx.shadowBlur = 8;
       ctx.fillRect(12, -3.5, 14, 7);
-      ctx.shadowBlur = 0;
       break;
     case 'mine':
       ctx.fillStyle = '#334155';
@@ -869,8 +869,10 @@ function drawProjectile(ctx: CanvasRenderingContext2D, pr: ProjectileState, t: n
       ctx.fill();
       break;
     case 'meteor':
-      ctx.shadowColor = '#F97316';
-      ctx.shadowBlur = 24;
+      ctx.fillStyle = 'rgba(249, 115, 22, 0.34)';
+      ctx.beginPath();
+      ctx.arc(0, 0, pr.r * 1.48, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = '#7C2D12';
       ctx.beginPath();
       ctx.arc(0, 0, pr.r, 0, Math.PI * 2);
@@ -879,14 +881,15 @@ function drawProjectile(ctx: CanvasRenderingContext2D, pr: ProjectileState, t: n
       ctx.beginPath();
       ctx.arc(0, -3, pr.r * 0.65, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
       break;
     case 'thrownWeapon':
       if (pr.weaponId) drawWeaponGlyph(ctx, pr.weaponId, 0.85);
       break;
     default:
-      ctx.shadowColor = pr.color;
-      ctx.shadowBlur = 10;
+      ctx.fillStyle = `${pr.color}44`;
+      ctx.beginPath();
+      ctx.arc(0, 0, pr.r * 1.7, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = pr.color;
       ctx.beginPath();
       ctx.arc(0, 0, pr.r, 0, Math.PI * 2);
@@ -895,7 +898,6 @@ function drawProjectile(ctx: CanvasRenderingContext2D, pr: ProjectileState, t: n
       ctx.beginPath();
       ctx.arc(0, 0, pr.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
       break;
   }
   ctx.restore();
@@ -1014,9 +1016,11 @@ function drawFighter(
   // Crisp Stick-Silhouette Torso
   drawLimb(0, -9 + crouchOff, 0, 7 + crouchOff, 7.5);
 
-  // Head with crisp rim glow
-  ctx.shadowColor = f.isBoss ? '#FACC15' : f.color;
-  ctx.shadowBlur = f.isBoss ? 18 : 8;
+  // Head with crisp rim halo (zero shadowBlur for high FPS!)
+  ctx.fillStyle = f.isBoss ? 'rgba(250, 204, 21, 0.28)' : `${f.color}33`;
+  ctx.beginPath();
+  ctx.arc(0, -16 + crouchOff, f.isBoss ? 15.5 : 13.5, 0, Math.PI * 2);
+  ctx.fill();
   ctx.fillStyle = bodyCol;
   ctx.strokeStyle = strokeCol;
   ctx.lineWidth = 2.6;
@@ -1024,7 +1028,6 @@ function drawFighter(
   ctx.arc(0, -16 + crouchOff, 10.5, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  ctx.shadowBlur = 0;
 
   // Boss mini-crown
   if (f.isBoss) {
@@ -1246,61 +1249,72 @@ export function renderBrawlerWorld(
     ctx.restore();
   }
 
-  // Slash arcs
-  for (const sl of world.slashes) {
-    const a = Math.max(0, sl.life / sl.maxLife);
+  // Slash arcs (layered additive glow without shadowBlur)
+  if (world.slashes.length > 0) {
     ctx.save();
-    ctx.globalAlpha = a * 0.9;
-    ctx.strokeStyle = sl.color;
-    ctx.shadowColor = sl.color;
-    ctx.shadowBlur = 14;
-    ctx.lineWidth = 10 * a + 2;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(sl.x, sl.y, sl.radius * (1.05 - a * 0.15), sl.angle - sl.arc * 0.5, sl.angle + sl.arc * 0.5);
-    ctx.stroke();
+    for (const sl of world.slashes) {
+      const a = Math.max(0, sl.life / sl.maxLife);
+      const rad = sl.radius * (1.05 - a * 0.15);
+      ctx.strokeStyle = sl.color;
+      ctx.globalAlpha = a * 0.28;
+      ctx.lineWidth = 20 * a + 4;
+      ctx.beginPath();
+      ctx.arc(sl.x, sl.y, rad, sl.angle - sl.arc * 0.5, sl.angle + sl.arc * 0.5);
+      ctx.stroke();
+      ctx.globalAlpha = a * 0.92;
+      ctx.lineWidth = 9 * a + 2;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
   // Beams (railgun, blast ring-out beams, swap warp)
-  for (const bm of world.beams) {
-    const a = Math.max(0, bm.life / bm.maxLife);
+  if (world.beams.length > 0) {
     ctx.save();
-    ctx.globalAlpha = a;
-    ctx.strokeStyle = bm.color;
-    ctx.shadowColor = bm.color;
-    ctx.shadowBlur = 20;
-    ctx.lineWidth = bm.width * a;
     ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(bm.x1, bm.y1);
-    ctx.lineTo(bm.x2, bm.y2);
-    ctx.stroke();
+    for (const bm of world.beams) {
+      const a = Math.max(0, bm.life / bm.maxLife);
+      ctx.strokeStyle = bm.color;
+      ctx.globalAlpha = a * 0.3;
+      ctx.lineWidth = bm.width * a * 2.1;
+      ctx.beginPath();
+      ctx.moveTo(bm.x1, bm.y1);
+      ctx.lineTo(bm.x2, bm.y2);
+      ctx.stroke();
+      ctx.globalAlpha = a;
+      ctx.lineWidth = bm.width * a;
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
-  // Comic impact rings
-  for (const r of world.rings) {
-    const a = Math.max(0, r.life / r.maxLife);
+  // Comic impact rings (single save/restore)
+  if (world.rings.length > 0) {
     ctx.save();
-    ctx.globalAlpha = a;
-    ctx.strokeStyle = r.color;
-    ctx.lineWidth = r.lineWidth * a;
-    ctx.beginPath();
-    ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
-    ctx.stroke();
+    for (const r of world.rings) {
+      const a = Math.max(0, r.life / r.maxLife);
+      ctx.globalAlpha = a;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = r.lineWidth * a;
+      ctx.beginPath();
+      ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.restore();
   }
 
-  // Hit sparks & smoke
-  for (const sp of world.sparks) {
-    const a = Math.max(0, sp.life / sp.maxLife);
+  // Hit sparks & smoke (single save/restore)
+  if (world.sparks.length > 0) {
     ctx.save();
-    ctx.globalAlpha = a;
-    ctx.fillStyle = sp.color;
-    ctx.beginPath();
-    ctx.arc(sp.x, sp.y, sp.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
-    ctx.fill();
+    for (const sp of world.sparks) {
+      const a = Math.max(0, sp.life / sp.maxLife);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = sp.color;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, sp.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.restore();
   }
 

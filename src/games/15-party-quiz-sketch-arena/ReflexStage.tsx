@@ -69,10 +69,14 @@ export const ReflexStage: React.FC<ReflexStageProps> = ({
     }
   };
 
+  const pressSimonPadRef = useRef(pressSimonPad);
+  pressSimonPadRef.current = pressSimonPad;
+
   // Keyboard bindings for Reflex micro-games
   useEffect(() => {
     if (phase !== 'active' || locked) return;
     const onKey = (e: KeyboardEvent) => {
+      if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA') return;
       if (e.repeat) return;
@@ -88,15 +92,15 @@ export const ReflexStage: React.FC<ReflexStageProps> = ({
         if (k >= '1' && k <= '4') onAction('rapid-math', 'answer', Number(k) - 1);
       } else if (reflex.kind === 'simon-neon' && reflex.lightState === 'go') {
         const k = e.key.toLowerCase();
-        if (k === 'q' || k === '1') pressSimonPad(0);
-        else if (k === 'w' || k === '2') pressSimonPad(1);
-        else if (k === 'a' || k === '3') pressSimonPad(2);
-        else if (k === 's' || k === '4') pressSimonPad(3);
+        if (k === 'q' || k === '1') pressSimonPadRef.current(0);
+        else if (k === 'w' || k === '2') pressSimonPadRef.current(1);
+        else if (k === 'a' || k === '3') pressSimonPadRef.current(2);
+        else if (k === 's' || k === '4') pressSimonPadRef.current(3);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
+  }, [phase, locked, reflex.kind, reflex.lightState, onAction]);
 
   const sortedReveal = [...players].sort((a, b) => {
     if (a.reflexPenalty !== b.reflexPenalty) return a.reflexPenalty ? 1 : -1;

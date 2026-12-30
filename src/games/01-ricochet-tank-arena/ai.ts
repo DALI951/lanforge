@@ -29,6 +29,8 @@ export interface BotMemory {
   goalY: number;
   aimWobble: number;
   fireCooldown: number;
+  cachedBankAngle: number | null;
+  bankEvalTimer: number;
 }
 
 export function createBotMemory(x: number, y: number): BotMemory {
@@ -42,7 +44,9 @@ export function createBotMemory(x: number, y: number): BotMemory {
     goalX: x,
     goalY: y,
     aimWobble: (Math.random() - 0.5) * 0.14,
-    fireCooldown: 0.35 + Math.random() * 0.4
+    fireCooldown: 0.35 + Math.random() * 0.4,
+    cachedBankAngle: null,
+    bankEvalTimer: Math.random() * 0.2
   };
 }
 
@@ -131,6 +135,7 @@ export function computeBotInput(
 ): PlayerInputState {
   mem.fireCooldown = Math.max(0, mem.fireCooldown - dt);
   mem.rethinkTimer -= dt;
+  mem.bankEvalTimer -= dt;
   mem.stuckTimer += dt;
 
   if (mem.stuckTimer > 0.45) {
@@ -326,8 +331,12 @@ export function computeBotInput(
         fire = true;
       }
     } else {
-      // Try 1-bounce bank shot around the steel corner!
-      const bank = findBankShotAngle(maze, bot, nearestEnemy, maxBounces, tanks);
+      // Try 1-bounce bank shot around the steel corner (throttled ~4Hz per bot to save CPU!)
+      if (mem.bankEvalTimer <= 0) {
+        mem.bankEvalTimer = 0.22 + Math.random() * 0.12;
+        mem.cachedBankAngle = findBankShotAngle(maze, bot, nearestEnemy, maxBounces, tanks);
+      }
+      const bank = mem.cachedBankAngle;
       if (bank !== null) {
         aimAngle = bank + mem.aimWobble * 0.55;
         if (Math.abs(wrapAngle(aimAngle - bot.turretAngle)) < 0.22 && mem.fireCooldown <= 0) {

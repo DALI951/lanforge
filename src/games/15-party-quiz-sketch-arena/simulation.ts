@@ -258,14 +258,19 @@ export class PartyShowSimulation {
   syncRoomPlayers(room: ActiveRoomState): void {
     this.configureFromRoom(room);
     const incomingIds = new Set(room.players.map((p) => p.id));
+    let changed = false;
 
     for (const rp of room.players) {
       const existing = this.players.find((p) => p.id === rp.id);
       if (existing) {
-        existing.name = rp.name;
-        existing.avatarColor = rp.avatarColor;
-        existing.connected = true;
+        if (existing.name !== rp.name || existing.avatarColor !== rp.avatarColor || !existing.connected) {
+          existing.name = rp.name;
+          existing.avatarColor = rp.avatarColor;
+          existing.connected = true;
+          changed = true;
+        }
       } else {
+        changed = true;
         this.players.push({
           id: rp.id,
           name: rp.name,
@@ -294,12 +299,15 @@ export class PartyShowSimulation {
     }
 
     for (const pl of this.players) {
-      if (!pl.id.startsWith('studio-bot-') && !incomingIds.has(pl.id)) {
+      if (!pl.id.startsWith('studio-bot-') && !incomingIds.has(pl.id) && pl.connected) {
         pl.connected = false;
+        changed = true;
       }
     }
-    this.recomputeRanks();
-    this.emitSnapshot();
+    if (changed) {
+      this.recomputeRanks();
+      this.emitSnapshot();
+    }
   }
 
   startMatch(room?: ActiveRoomState): void {

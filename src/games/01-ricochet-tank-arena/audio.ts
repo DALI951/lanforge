@@ -17,6 +17,14 @@ export class TankAudio {
     this.muted = m;
   }
 
+  dispose(): void {
+    if (this.ctx) {
+      this.ctx.close().catch(() => {});
+      this.ctx = null;
+      this.noiseBuffer = null;
+    }
+  }
+
   unlock(): void {
     if (typeof window === 'undefined') return;
     if (!this.ctx) {

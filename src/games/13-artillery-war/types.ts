@@ -96,6 +96,8 @@ export interface TankState {
   lockedShot: boolean; // Simultaneous Aim mode
   aiSkill: number; // 0.3..0.95
   pendingFallDeath?: boolean;
+  lastAttackerId?: string | null;
+  lastHitAge?: number;
 }
 
 export type ProjectileKind =

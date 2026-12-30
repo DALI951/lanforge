@@ -493,6 +493,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
 
     const onBlur = () => {
       keysRef.current.clear();
+      latchDropRef.current = false;
+      latchActionRef.current = false;
     };
 
     window.addEventListener('keydown', onKeyDown, { passive: false });
@@ -516,14 +518,14 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     const canvas = canvasRef.current;
     const viewport = viewportRef.current;
     if (!canvas || !viewport) return;
-    const ctx = canvas.getContext('2d');
+    const ctx = canvas.getContext('2d', { alpha: false });
     if (!ctx) return;
 
     let canvasW = 900;
     let canvasH = 560;
     const updateSize = () => {
       const rect = viewport.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       canvasW = Math.max(320, Math.floor(rect.width));
       canvasH = Math.max(240, Math.floor(rect.height));
       canvas.width = Math.floor(canvasW * dpr);
@@ -712,7 +714,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
 
         snapAccum += dt;
         fullAccum += dt;
-        if (sim.needsFullBroadcast() || fullAccum >= 1.6) {
+        if (sim.needsFullBroadcast() || fullAccum >= 5.0) {
           sendPacket(sim.buildFullPacket());
           sim.markFullBroadcastSent();
           fullAccum = 0;
@@ -794,9 +796,21 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             return { ...p1, x, y, ghostDist, walkPhase: nextPhase };
           });
 
+          const interpBombs: BombEntity[] = s1.state.bombs.map((b1) => {
+            const b0 = s0.state.bombs.find((x) => x.id === b1.id);
+            if (!b0 || Math.hypot(b1.x - b0.x, b1.y - b0.y) > 2.5) return b1;
+            return {
+              ...b1,
+              x: b0.x + (b1.x - b0.x) * alpha,
+              y: b0.y + (b1.y - b0.y) * alpha,
+              flyTimer: b0.flying && b1.flying ? b0.flyTimer + (b1.flyTimer - b0.flyTimer) * alpha : b1.flyTimer
+            };
+          });
+
           const renderState: RenderState = {
             ...s1.state,
-            players: interpPlayers
+            players: interpPlayers,
+            bombs: interpBombs
           };
           renderer.render(ctx, canvasW, canvasH, renderState, room.selfPlayerId, dt, reducedMotionRef.current);
 

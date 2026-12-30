@@ -230,8 +230,10 @@ export class TankArenaSimulation {
     // Allow seamless mid-match leave handling without resetting active scores
     this.baseLobbyPlayers = [...players];
     const currentIds = new Set(players.map((p) => p.id));
-    if (!this.isGauntletMode() && players.length > 1) {
-      this.tanks = this.tanks.filter((t) => t.id.startsWith('solo-bot-') || currentIds.has(t.id));
+    if (!this.isGauntletMode()) {
+      this.tanks = this.tanks.filter(
+        (t) => t.id.startsWith('solo-bot-') || t.id.startsWith('gauntlet-bot-') || currentIds.has(t.id)
+      );
     }
   }
 
@@ -334,8 +336,17 @@ export class TankArenaSimulation {
     const cx = this.maze.width * 0.5;
     const cy = this.maze.height * 0.5;
 
+    let teamAIdx = 0;
+    let teamBIdx = 0;
+    const teamMode = this.isTeamMode();
+
     this.tanks.forEach((t, i) => {
-      const sp = this.maze.spawns[i % this.maze.spawns.length] ?? { x: cx, y: cy };
+      let spawnIdx = i;
+      if (teamMode && this.maze.spawns.length >= 2) {
+        // Interleaved spawns: even indices = Team A (left), odd indices = Team B (right)
+        spawnIdx = t.team === 'A' ? teamAIdx++ * 2 : teamBIdx++ * 2 + 1;
+      }
+      const sp = this.maze.spawns[spawnIdx % this.maze.spawns.length] ?? { x: cx, y: cy };
       t.x = sp.x;
       t.y = sp.y;
       t.vx = 0;
@@ -803,7 +814,11 @@ export class TankArenaSimulation {
     }
 
     if (w === 'rail') {
-      const pts = traceBounceBeam(this.maze, mx, my, t.turretAngle, this.settings.bounces, 2200);
+      // Prevent rail laser from originating on the far side of a thin wall when hugging it
+      const muzzleHit = sweepCircleVsMaze(this.maze, t.x, t.y, mx - t.x, my - t.y, 1.5);
+      const railX = muzzleHit ? muzzleHit.x + muzzleHit.nx * 0.6 : mx;
+      const railY = muzzleHit ? muzzleHit.y + muzzleHit.ny * 0.6 : my;
+      const pts = traceBounceBeam(this.maze, railX, railY, t.turretAngle, this.settings.bounces, 2200);
       this.pendingEvents.push({
         kind: 'laser',
         points: pts,
@@ -838,6 +853,7 @@ export class TankArenaSimulation {
 
         // Laser also detonates mines on contact!
         for (let m = this.mines.length - 1; m >= 0; m--) {
+          if (m >= this.mines.length) continue;
           const mine = this.mines[m];
           if (segmentHitsCircle(a.x, a.y, b.x, b.y, mine.x, mine.y, MINE_RADIUS + 4)) {
             this.detonateMine(mine, t);
@@ -959,9 +975,13 @@ export class TankArenaSimulation {
     maxBounces: number,
     radius: number
   ): ProjectileEntity {
-    const startX = owner.x + Math.cos(angle) * (TANK_RADIUS + radius + 2);
-    const startY = owner.y + Math.sin(angle) * (TANK_RADIUS + radius + 2);
-    const safeStart = resolveCircleMaze(this.maze, startX, startY, radius);
+    const targetX = owner.x + Math.cos(angle) * (TANK_RADIUS + radius + 2);
+    const targetY = owner.y + Math.sin(angle) * (TANK_RADIUS + radius + 2);
+    // Sweep from tank center to muzzle so shells never spawn on the far side of a thin wall
+    const wallHit = sweepCircleVsMaze(this.maze, owner.x, owner.y, targetX - owner.x, targetY - owner.y, radius);
+    const safeStart = wallHit
+      ? { x: wallHit.x + wallHit.nx * 0.6, y: wallHit.y + wallHit.ny * 0.6 }
+      : resolveCircleMaze(this.maze, targetX, targetY, radius);
 
     const p: ProjectileEntity = {
       id: this.nextEntityId++,
@@ -1041,6 +1061,7 @@ export class TankArenaSimulation {
 
         // Check mines along swept segment
         for (let m = this.mines.length - 1; m >= 0; m--) {
+          if (m >= this.mines.length) continue;
           const mine = this.mines[m];
           if (mine.age < 0.25 && mine.ownerId === p.ownerId) continue;
           if (segmentHitsCircle(p.x, p.y, endX, endY, mine.x, mine.y, MINE_RADIUS + p.radius)) {
@@ -1153,6 +1174,7 @@ export class TankArenaSimulation {
 
   private updateMines(dt: number): void {
     for (let i = this.mines.length - 1; i >= 0; i--) {
+      if (i >= this.mines.length) continue;
       const m = this.mines[i];
       m.age += dt;
       m.pulse += dt * (m.armed ? 7.5 : 3);

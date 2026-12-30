@@ -162,6 +162,7 @@ interface HudSnapshot {
 }
 
 const QUICK_WEAPONS: WeaponId[] = ['bazooka', 'mortar', 'cluster', 'digger', 'grenade', 'airstrike'];
+const MAX_PARTICLES = 320;
 
 export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
   room,
@@ -318,9 +319,15 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
 
   const spawnFx = useCallback((fx: FxEvent) => {
     const w = worldRef.current;
+    const pushParticle = (p: Particle) => {
+      if (w.particles.length >= MAX_PARTICLES) {
+        w.particles.shift();
+      }
+      w.particles.push(p);
+    };
     switch (fx.kind) {
       case 'explode': {
-        const count = fx.nuke ? 95 : fx.heavy ? 52 : 30;
+        const count = fx.nuke ? 80 : fx.heavy ? 44 : 26;
         const speedBase = fx.nuke ? 460 : fx.heavy ? 310 : 220;
         w.shake = Math.min(28, w.shake + (fx.nuke ? 26 : fx.heavy ? 14 : 8));
         if (fx.nuke) {
@@ -331,7 +338,7 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
           w.flashColor = fx.frost ? '#DBEAFE' : '#FFEDD5';
         }
         // Shockwave ring
-        w.particles.push({
+        pushParticle({
           x: fx.x,
           y: fx.y,
           vx: 0,
@@ -351,7 +358,7 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
           const spd = (0.2 + Math.random() * 0.95) * speedBase;
           const isSmoke = i % 3 === 0;
           const isDebris = i % 5 === 0 && !fx.nuke;
-          w.particles.push({
+          pushParticle({
             x: fx.x + (Math.random() - 0.5) * fx.r * 0.3,
             y: fx.y + (Math.random() - 0.5) * fx.r * 0.3,
             vx: Math.cos(ang) * spd * (isSmoke ? 0.55 : 1),
@@ -375,14 +382,14 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
         }
         // Nuke mushroom stem!
         if (fx.nuke) {
-          for (let i = 0; i < 36; i++) {
-            w.particles.push({
+          for (let i = 0; i < 30; i++) {
+            pushParticle({
               x: fx.x + (Math.random() - 0.5) * 44,
               y: fx.y - i * 4,
               vx: (Math.random() - 0.5) * 35,
               vy: -95 - Math.random() * 140,
               r: 20 + Math.random() * 26,
-              color: i < 18 ? '#FACC15' : '#84CC16',
+              color: i < 15 ? '#FACC15' : '#84CC16',
               alpha: 0.9,
               life: 0,
               maxLife: 1.4 + Math.random() * 0.8,
@@ -529,6 +536,21 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
   const applyInitState = useCallback(
     (pkt: Extract<HostToClientPacket, { t: 'init' }>) => {
       const w = worldRef.current;
+      // Incremental catch-up if this is a sync_req replay for the SAME match seed!
+      const sameTerrain =
+        terrainRef.current &&
+        terrainRef.current.seed === (pkt.config.seed >>> 0) &&
+        terrainRef.current.type === pkt.config.terrainType &&
+        pkt.opLog.length >= appliedOpCountRef.current;
+
+      if (sameTerrain && terrainRef.current) {
+        for (let i = appliedOpCountRef.current; i < pkt.opLog.length; i++) {
+          terrainRef.current.applyOp(pkt.opLog[i]);
+        }
+        appliedOpCountRef.current = pkt.opLog.length;
+        return;
+      }
+
       terrainRef.current = new DestructibleTerrain(pkt.config.seed, pkt.config.terrainType, true);
       appliedOpCountRef.current = 0;
       for (const op of pkt.opLog) {
@@ -715,6 +737,14 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
       onPacket: (pkt) => {
         if (pkt.t === 'snap') {
           applySnapshot(pkt);
+        } else if (pkt.t === 'over') {
+          setHud((prev) => ({
+            ...prev,
+            phase: 'game_over',
+            winnerLabel: pkt.winnerLabel,
+            winnerTeam: pkt.winnerTeam,
+            standings: pkt.standings
+          }));
         }
         void window.lanforge.lan.sendGamePacket(pkt);
       },
@@ -763,9 +793,16 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
         applySnapshot(h);
       } else if (h.t === 'op') {
         if (!terrainRef.current) return;
-        if (h.idx >= appliedOpCountRef.current) {
+        if (h.idx === appliedOpCountRef.current) {
           terrainRef.current.applyOp(h.op);
           appliedOpCountRef.current = h.idx + 1;
+        } else if (h.idx > appliedOpCountRef.current) {
+          // Missed an earlier op — request incremental replay from host
+          const w = worldRef.current;
+          if (performance.now() - w.lastSyncReq > 500) {
+            w.lastSyncReq = performance.now();
+            void window.lanforge.lan.sendGamePacket({ g: GAME_TAG, t: 'sync_req', playerId: selfId });
+          }
         }
       } else if (h.t === 'fx') {
         spawnFx(h.fx);
@@ -803,62 +840,28 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
     };
   }, [applyInitState, applySnapshot, isHost, selfId, spawnFx, startNewMatch]);
 
-  // Also capture Host game-over standings locally
-  useEffect(() => {
-    if (!isHost) return;
-    const id = window.setInterval(() => {
-      const sim = simRef.current;
-      if (sim && sim.phase === 'game_over') {
-        setHud((prev) => {
-          if (prev.phase === 'game_over' && prev.standings.length > 0) return prev;
-          const standings: StandingEntry[] = [...sim.tanks]
-            .sort((a, b) => {
-              if (a.alive !== b.alive) return a.alive ? -1 : 1;
-              if (b.kills !== a.kills) return b.kills - a.kills;
-              if (b.hp !== a.hp) return b.hp - a.hp;
-              return b.damageDealt - a.damageDealt;
-            })
-            .map((t) => ({
-              id: t.id,
-              name: t.name,
-              color: t.avatarColor,
-              team: t.team,
-              alive: t.alive,
-              hp: t.hp,
-              kills: t.kills,
-              damageDealt: t.damageDealt,
-              isBot: t.isBot
-            }));
-          return {
-            ...prev,
-            phase: 'game_over',
-            winnerLabel: sim.banner,
-            standings
-          };
-        });
-      }
-    }, 200);
-    return () => window.clearInterval(id);
-  }, [isHost]);
-
   // Action helpers for HUD controls
+  const lastUiSyncRef = useRef(0);
   const updateLocalAim = useCallback(
-    (patch: { angle?: number; power?: number; weaponId?: WeaponId; targetX?: number; targetY?: number }) => {
+    (patch: { angle?: number; power?: number; weaponId?: WeaponId; targetX?: number; targetY?: number }, immediateUi = false) => {
       const w = worldRef.current;
       const me = w.tanks.find((t) => t.id === selfId);
       if (!me) return;
+      const now = performance.now();
+      const shouldSyncUi = immediateUi || now - lastUiSyncRef.current >= 66;
       if (patch.angle !== undefined) {
         const clamped = Math.max(0, Math.min(180, patch.angle));
         me.angleDeg = clamped;
         me.tAngle = clamped;
         me.facing = clamped <= 90 ? 1 : -1;
-        setLocalAngle(Math.round(clamped));
+        if (shouldSyncUi) setLocalAngle(Math.round(clamped));
       }
       if (patch.power !== undefined) {
         const clamped = Math.max(5, Math.min(100, patch.power));
         me.power = clamped;
-        setLocalPower(Math.round(clamped));
+        if (shouldSyncUi) setLocalPower(Math.round(clamped));
       }
+      if (shouldSyncUi) lastUiSyncRef.current = now;
       if (patch.weaponId !== undefined) {
         const rem = me.ammo[patch.weaponId];
         if (rem === -1 || rem > 0) {
@@ -870,7 +873,6 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
       if (patch.targetX !== undefined) me.targetX = Math.max(40, Math.min(WORLD_W - 40, patch.targetX));
       if (patch.targetY !== undefined) me.targetY = Math.max(40, Math.min(WORLD_H - 40, patch.targetY));
 
-      const now = performance.now();
       if (now - w.lastAimSend > 32 || patch.weaponId !== undefined) {
         w.lastAimSend = now;
         sendToHost({
@@ -961,6 +963,10 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
         return;
       }
 
+      if (code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+        e.preventDefault();
+      }
+
       if (code === 'Space' && !e.repeat) {
         e.preventDefault();
         if (!canActNow()) return;
@@ -1033,16 +1039,36 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
           w.chargeDir = 1;
         }
         me.power = w.chargePower;
-        setLocalPower(Math.round(w.chargePower));
+        const now = performance.now();
+        if (now - lastUiSyncRef.current >= 66) {
+          lastUiSyncRef.current = now;
+          setLocalPower(Math.round(w.chargePower));
+        }
       }
     }, 16);
 
+    const onBlur = () => {
+      keys.clear();
+      const w = worldRef.current;
+      if (w.charging) {
+        w.charging = false;
+        setChargingUi(false);
+      }
+      if (w.localMoveDir !== 0) {
+        w.localMoveDir = 0;
+        sendToHost({ t: 'move', dir: 0 });
+      }
+      w.mouseDragging = false;
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [canActNow, selfId, sendToHost, triggerFire, updateLocalAim]);
 
@@ -1094,7 +1120,7 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
     let width = canvas.clientWidth || 1280;
     let height = canvas.clientHeight || 720;
     const resize = () => {
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const dpr = Math.min(1.5, window.devicePixelRatio || 1);
       width = canvas.clientWidth || 1280;
       height = canvas.clientHeight || 720;
       canvas.width = Math.max(1, Math.floor(width * dpr));
@@ -1681,10 +1707,9 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
         ctx.restore();
       }
 
-      // 13. Explosions, Shockwaves & Smoke Particles
+      // 13. Explosions, Shockwaves & Smoke Particles (no per-particle save/restore!)
       for (const p of w.particles) {
         const u = 1 - p.life / p.maxLife;
-        ctx.save();
         ctx.globalAlpha = Math.max(0, u * p.alpha);
         if (p.ring) {
           ctx.strokeStyle = p.color;
@@ -1698,8 +1723,8 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
           ctx.arc(p.x, p.y, p.smoke ? p.r * (1 + (1 - u) * 0.7) : p.r * Math.max(0.25, u), 0, Math.PI * 2);
           ctx.fill();
         }
-        ctx.restore();
       }
+      ctx.globalAlpha = 1;
 
       // 14. Animated Abyss Water + Foam Crest (rises in Sudden Death!)
       const waterGrad = ctx.createLinearGradient(0, w.waterLevel, 0, WORLD_H + 220);
@@ -2005,7 +2030,7 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
               step={1}
               disabled={!activeCanAct}
               value={localAngle}
-              onChange={(e) => updateLocalAim({ angle: Number(e.target.value) })}
+              onChange={(e) => updateLocalAim({ angle: Number(e.target.value) }, true)}
             />
           </div>
 
@@ -2022,7 +2047,7 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
               step={1}
               disabled={!activeCanAct}
               value={localPower}
-              onChange={(e) => updateLocalAim({ power: Number(e.target.value) })}
+              onChange={(e) => updateLocalAim({ power: Number(e.target.value) }, true)}
             />
           </div>
 

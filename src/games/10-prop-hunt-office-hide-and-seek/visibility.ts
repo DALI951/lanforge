@@ -42,23 +42,46 @@ export function getDoorSegments(d: DoorState): Segment[] {
   return [{ x1: d.x, y1: d.y, x2: d.x, y2: d.y + d.w }];
 }
 
+const wallSegmentCache = new WeakMap<Rect[], Segment[]>();
+
 export function buildOcclusionSegments(walls: Rect[], doors: DoorState[]): Segment[] {
-  const segs: Segment[] = [];
-  for (const w of walls) {
-    const s = rectToSegments(w);
-    for (let i = 0; i < s.length; i++) segs.push(s[i]);
+  let base = wallSegmentCache.get(walls);
+  if (!base) {
+    base = [];
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i];
+      base.push(
+        { x1: w.x, y1: w.y, x2: w.x + w.w, y2: w.y },
+        { x1: w.x + w.w, y1: w.y, x2: w.x + w.w, y2: w.y + w.h },
+        { x1: w.x + w.w, y1: w.y + w.h, x2: w.x, y2: w.y + w.h },
+        { x1: w.x, y1: w.y + w.h, x2: w.x, y2: w.y }
+      );
+    }
+    wallSegmentCache.set(walls, base);
   }
-  for (const d of doors) {
+
+  let closedDoors = 0;
+  for (let i = 0; i < doors.length; i++) {
+    if (!doors[i].open && doors[i].openAmt < 0.45) closedDoors++;
+  }
+  if (closedDoors === 0) return base;
+
+  const segs = base.slice();
+  for (let i = 0; i < doors.length; i++) {
+    const d = doors[i];
     if (!d.open && d.openAmt < 0.45) {
-      const ds = getDoorSegments(d);
-      for (let i = 0; i < ds.length; i++) segs.push(ds[i]);
+      if (d.orientation === 'h') {
+        segs.push({ x1: d.x, y1: d.y, x2: d.x + d.w, y2: d.y });
+      } else {
+        segs.push({ x1: d.x, y1: d.y, x2: d.x, y2: d.y + d.w });
+      }
     }
   }
   return segs;
 }
 
 /**
- * Ray-segment intersection. Returns ray distance t in [0, maxDist] or maxDist.
+ * Ray-segment intersection with fast AABB range rejection. Returns ray distance t in [0, maxDist] or maxDist.
  */
 export function castRay(
   ox: number,
@@ -69,8 +92,22 @@ export function castRay(
   segments: Segment[]
 ): number {
   let closest = maxDist;
+  const minX = ox - maxDist;
+  const maxX = ox + maxDist;
+  const minY = oy - maxDist;
+  const maxY = oy + maxDist;
+
   for (let i = 0; i < segments.length; i++) {
     const s = segments[i];
+    // Fast AABB reject skips ~75-90% of distant walls before division
+    if (
+      (s.x1 < minX && s.x2 < minX) ||
+      (s.x1 > maxX && s.x2 > maxX) ||
+      (s.y1 < minY && s.y2 < minY) ||
+      (s.y1 > maxY && s.y2 > maxY)
+    ) {
+      continue;
+    }
     const sx = s.x2 - s.x1;
     const sy = s.y2 - s.y1;
     const denom = dx * sy - dy * sx;

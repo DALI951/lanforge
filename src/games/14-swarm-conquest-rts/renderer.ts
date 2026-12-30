@@ -258,12 +258,19 @@ export function renderSwarmWorld(
     ctx.lineTo(head.x, head.y);
     ctx.stroke();
 
-    // Render crisp individual boid ship chevrons (up to 38 per swarm group for blazing 144Hz FPS!)
-    const drawCount = Math.min(38, f.ships);
+    // Render crisp individual boid ship chevrons in ONE batched path per fleet (zero per-ship save/restore!)
+    const maxPerFleet = state.fleets.length > 40 ? 18 : state.fleets.length > 20 ? 26 : 36;
+    const drawCount = Math.min(maxPerFleet, f.ships);
     const spreadBase = Math.min(22, 6 + Math.sqrt(f.ships) * 1.85);
     const shipSize = f.ships > 40 ? 4.4 : 4.9;
+    const tipX = shipSize * 1.55;
+    const backX = -shipSize * 0.9;
+    const notchX = -shipSize * 0.4;
+    const wingY = shipSize * 0.78;
+    const trailSpan = Math.min(0.11, 0.025 + drawCount * 0.0022);
 
     ctx.fillStyle = owner.color;
+    ctx.beginPath();
     for (let k = 0; k < drawCount; k++) {
       // Deterministic hash per (fleet.id, shipIndex)
       const h1 = Math.sin((f.id * 91.7 + k * 13.37) * 12.9898) * 43758.5453;
@@ -272,12 +279,13 @@ export function renderSwarmWorld(
       const frac2 = h2 - Math.floor(h2);
 
       // Slight trailing offset along bezier curve for organic comet swarm look
-      const tOff = frac1 * Math.min(0.11, 0.025 + drawCount * 0.0022);
-      const st = Math.max(0.01, Math.min(0.99, f.progress - tOff));
+      const st = Math.max(0.01, Math.min(0.99, f.progress - frac1 * trailSpan));
       const pt = evalQuadratic(f.originX, f.originY, f.ctrlX, f.ctrlY, f.targetX, f.targetY, st);
-      const ang = Math.atan2(pt.ty, pt.tx);
-      const nx = -Math.sin(ang);
-      const ny = Math.cos(ang);
+      const len = Math.hypot(pt.tx, pt.ty) || 1;
+      const cos = pt.tx / len;
+      const sin = pt.ty / len;
+      const nx = -sin;
+      const ny = cos;
 
       // Gentle sinusoidal boid lateral drift
       const sway = Math.sin(nowSec * 5.2 + k * 1.9 + f.id) * 3.0;
@@ -285,18 +293,13 @@ export function renderSwarmWorld(
       const sx = pt.x + nx * lat;
       const sy = pt.y + ny * lat;
 
-      ctx.save();
-      ctx.translate(sx, sy);
-      ctx.rotate(ang);
-      ctx.beginPath();
-      ctx.moveTo(shipSize * 1.55, 0);
-      ctx.lineTo(-shipSize * 0.9, -shipSize * 0.78);
-      ctx.lineTo(-shipSize * 0.4, 0);
-      ctx.lineTo(-shipSize * 0.9, shipSize * 0.78);
+      ctx.moveTo(sx + cos * tipX, sy + sin * tipX);
+      ctx.lineTo(sx + cos * backX - sin * -wingY, sy + sin * backX + cos * -wingY);
+      ctx.lineTo(sx + cos * notchX, sy + sin * notchX);
+      ctx.lineTo(sx + cos * backX - sin * wingY, sy + sin * backX + cos * wingY);
       ctx.closePath();
-      ctx.fill();
-      ctx.restore();
     }
+    ctx.fill();
 
     // Bright leader core + crisp count pill for swarms >= 5 ships
     if (f.ships >= 5) {

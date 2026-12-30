@@ -207,12 +207,15 @@ export const PodiumView: React.FC<PodiumViewProps> = ({
     }));
 
     let raf = 0;
-    const draw = () => {
+    let lastTs = performance.now();
+    const draw = (ts: number) => {
+      const dtScale = Math.min(2.5, Math.max(0.25, (ts - lastTs) / 16.67));
+      lastTs = ts;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       for (const p of particles) {
-        p.x += p.vx;
-        p.y += p.vy;
-        p.rot += p.vrot;
+        p.x += p.vx * dtScale;
+        p.y += p.vy * dtScale;
+        p.rot += p.vrot * dtScale;
         if (p.y > canvas.height + 20) {
           p.y = -20;
           p.x = Math.random() * canvas.width;

@@ -379,7 +379,7 @@ export const DungeonBossStage: React.FC<BuiltInGameProps> = ({
       if (cv && buf.curr) {
         const rect = cv.getBoundingClientRect();
         if (rect.width > 10 && rect.height > 10) {
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const tw = Math.round(rect.width * dpr);
           const th = Math.round(rect.height * dpr);
           if (cv.width !== tw || cv.height !== th) {

@@ -270,7 +270,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     (x: number, y: number, count: number, color: string, speedMin: number, speedMax: number, sizeMax = 4.5, lifeMax = 0.55) => {
       const arr = particlesRef.current;
       for (let i = 0; i < count; i++) {
-        if (arr.length > 420) arr.shift();
+        if (arr.length > 260) arr.shift();
         const ang = Math.random() * Math.PI * 2;
         const spd = speedMin + Math.random() * (speedMax - speedMin);
         arr.push({
@@ -586,13 +586,21 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       mouseBoostRef.current = false;
     };
 
+    const onWindowPointerUp = (e: PointerEvent) => {
+      if (e.button === 2) {
+        mouseBoostRef.current = false;
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('pointerup', onWindowPointerUp);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('pointerup', onWindowPointerUp);
     };
   }, []);
 
@@ -710,7 +718,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       const rect = wrap.getBoundingClientRect();
       width = Math.max(320, Math.floor(rect.width));
       height = Math.max(240, Math.floor(rect.height));
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.round(width * dpr);
       canvas.height = Math.round(height * dpr);
       canvas.style.width = `${width}px`;
@@ -922,7 +930,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         }
         ctx.restore();
 
-        // Outer goal frame rail
+        // Outer goal frame rail (layered alpha glow, zero shadowBlur)
         ctx.save();
         ctx.beginPath();
         ctx.moveTo(x0, gTop);
@@ -930,9 +938,11 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.quadraticCurveTo(x1 + bow, cy, x1, gBot);
         ctx.lineTo(x0, gBot);
         ctx.strokeStyle = netCol;
+        ctx.globalAlpha = 0.24;
+        ctx.lineWidth = 13;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.lineWidth = 5;
-        ctx.shadowColor = netCol;
-        ctx.shadowBlur = 16;
         ctx.stroke();
         ctx.restore();
       };
@@ -951,29 +961,31 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
 
       // Draw top/bottom + rounded sides leaving goal mouths open cleanly!
       ctx.strokeStyle = borderGrad;
-      ctx.lineWidth = 6;
       ctx.lineCap = 'round';
-      ctx.shadowColor = 'rgba(56, 189, 248, 0.45)';
-      ctx.shadowBlur = 14;
 
-      // Top rail + top-left & top-right corners down to top goal posts
-      ctx.beginPath();
-      ctx.moveTo(0, gTop);
-      ctx.lineTo(0, R);
-      ctx.arcTo(0, 0, R, 0, R);
-      ctx.lineTo(W - R, 0);
-      ctx.arcTo(W, 0, W, R, R);
-      ctx.lineTo(W, gTop);
+      const traceOuterRails = () => {
+        ctx.beginPath();
+        ctx.moveTo(0, gTop);
+        ctx.lineTo(0, R);
+        ctx.arcTo(0, 0, R, 0, R);
+        ctx.lineTo(W - R, 0);
+        ctx.arcTo(W, 0, W, R, R);
+        ctx.lineTo(W, gTop);
+        ctx.moveTo(0, gBot);
+        ctx.lineTo(0, H - R);
+        ctx.arcTo(0, H, R, H, R);
+        ctx.lineTo(W - R, H);
+        ctx.arcTo(W, H, W, H - R, R);
+        ctx.lineTo(W, gBot);
+      };
+
+      // Outer soft glow pass + crisp inner rail pass (no shadowBlur!)
+      traceOuterRails();
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 14;
       ctx.stroke();
-
-      // Bottom rail + bottom-left & bottom-right corners up to bottom goal posts
-      ctx.beginPath();
-      ctx.moveTo(0, gBot);
-      ctx.lineTo(0, H - R);
-      ctx.arcTo(0, H, R, H, R);
-      ctx.lineTo(W - R, H);
-      ctx.arcTo(W, H, W, H - R, R);
-      ctx.lineTo(W, gBot);
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 6;
       ctx.stroke();
       ctx.restore();
 
@@ -987,10 +999,14 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       for (const [px, py, col] of posts) {
         ctx.save();
         ctx.beginPath();
+        ctx.arc(px, py, arena.postRadius + 6, 0, Math.PI * 2);
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.26;
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
         ctx.arc(px, py, arena.postRadius + 1.5, 0, Math.PI * 2);
         ctx.fillStyle = '#E2E8F0';
-        ctx.shadowColor = col;
-        ctx.shadowBlur = 14;
         ctx.fill();
         ctx.beginPath();
         ctx.arc(px, py, arena.postRadius * 0.55, 0, Math.PI * 2);
@@ -1034,12 +1050,14 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
           ctx.lineWidth = 2;
           ctx.stroke();
 
-          // Glowing energy diamond core
+          // Glowing energy diamond core (layered alpha halo, zero shadowBlur)
           const coreR = pad.radius * (0.48 + pulse * 0.08);
           ctx.translate(pad.x, pad.y);
           ctx.rotate(Math.PI / 4 + nowSec * (pad.isCorner ? 0.9 : -0.7));
-          ctx.shadowColor = padCol;
-          ctx.shadowBlur = infBoost ? 18 : 12;
+          ctx.fillStyle = padCol;
+          ctx.globalAlpha = infBoost ? 0.34 : 0.24;
+          ctx.fillRect(-coreR * 1.12, -coreR * 1.12, coreR * 2.24, coreR * 2.24);
+          ctx.globalAlpha = 1;
           ctx.fillStyle = pad.isCorner ? '#FDE047' : '#7DD3FC';
           ctx.fillRect(-coreR * 0.72, -coreR * 0.72, coreR * 1.44, coreR * 1.44);
         }
@@ -1149,18 +1167,23 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.fill();
       }
 
-      // Main armored cyber bumper chassis
-      ctx.shadowColor = isDashing ? '#FDE047' : teamCol;
-      ctx.shadowBlur = isDashing ? 22 : car.boosting ? 16 : 9;
+      // Main armored cyber bumper chassis (layered alpha glow, zero shadowBlur)
+      const rimCol = isDashing ? '#FDE047' : teamCol;
+      ctx.strokeStyle = rimCol;
+      ctx.globalAlpha = isDashing ? 0.34 : car.boosting ? 0.24 : 0.16;
+      ctx.lineWidth = isDashing ? 10 : 7;
+      ctx.beginPath();
+      ctx.roundRect(-22, -16.5, 45, 33, 12);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
 
       ctx.fillStyle = teamDark;
-      ctx.strokeStyle = isDashing ? '#FDE047' : teamCol;
+      ctx.strokeStyle = rimCol;
       ctx.lineWidth = isDashing ? 3.2 : 2.3;
       ctx.beginPath();
       ctx.roundRect(-22, -16.5, 45, 33, 12);
       ctx.fill();
       ctx.stroke();
-      ctx.shadowBlur = 0;
 
       // Center racing stripe (tinted with player personal color for teammate identity!)
       ctx.fillStyle = car.isBot ? teamCol : car.color;
@@ -1271,8 +1294,8 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         }
       }
 
-      // Spawn supersonic ember sparks
-      if (isSuper && Math.random() < 45 * dt) {
+      // Spawn supersonic ember sparks (strictly capped)
+      if (isSuper && particlesRef.current.length < 260 && Math.random() < 36 * dt) {
         particlesRef.current.push({
           x: ball.x + (Math.random() - 0.5) * ball.radius,
           y: ball.y + (Math.random() - 0.5) * ball.radius,
@@ -1331,9 +1354,13 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.restore();
       }
 
-      // Outer supersonic glow
-      ctx.shadowColor = isSuper ? '#FDE047' : teamCol;
-      ctx.shadowBlur = isSuper ? 26 : 14;
+      // Outer supersonic glow (layered alpha halo, zero shadowBlur)
+      ctx.beginPath();
+      ctx.arc(0, 0, ball.radius + (isSuper ? 10 : 5), 0, Math.PI * 2);
+      ctx.fillStyle = isSuper ? '#FDE047' : teamCol;
+      ctx.globalAlpha = isSuper ? 0.28 : 0.18;
+      ctx.fill();
+      ctx.globalAlpha = 1;
 
       // Sphere metallic base gradient
       const bg = ctx.createRadialGradient(-ball.radius * 0.3, -ball.radius * 0.3, 2, 0, 0, ball.radius);
@@ -1344,7 +1371,6 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       ctx.beginPath();
       ctx.arc(0, 0, ball.radius, 0, Math.PI * 2);
       ctx.fill();
-      ctx.shadowBlur = 0;
 
       // Rotating geometric cyber-pentagon seams showing real spin!
       ctx.save();
@@ -1615,7 +1641,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       ctx.translate(ox, oy);
       ctx.scale(scale, scale);
 
-      // Animated Stadium Crowd Perimeter Lights (wave strobe on goals, amber pulse in OT!)
+      // Animated Stadium Crowd Perimeter Lights (fast rect batch, zero arc overhead)
       const isGoalCeleb = view.snap.ph === 'goal' && view.snap.gb;
       const celebColor = isGoalCeleb ? (view.snap.gb!.tm === 0 ? TEAM_CYAN : TEAM_VIOLET) : null;
       for (const cl of crowdCache) {
@@ -1626,9 +1652,8 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
             : 0.16 + 0.22 * Math.sin(nowSec * 2.2 + cl.phase);
         ctx.fillStyle = celebColor ?? (view.snap.ot === 1 ? '#FBBF24' : cl.baseCol);
         ctx.globalAlpha = Math.max(0.06, Math.min(0.92, wave));
-        ctx.beginPath();
-        ctx.arc(cl.x, cl.y, cl.tier === 0 ? 3.2 : 2.3, 0, Math.PI * 2);
-        ctx.fill();
+        const r = cl.tier === 0 ? 3.2 : 2.3;
+        ctx.fillRect(cl.x - r, cl.y - r, r * 2, r * 2);
       }
       ctx.globalAlpha = 1;
 
@@ -1750,8 +1775,9 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.globalAlpha = alpha;
         ctx.font = '900 18px "Outfit", system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.shadowColor = 'rgba(0,0,0,0.85)';
-        ctx.shadowBlur = 10;
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(2, 6, 14, 0.88)';
+        ctx.strokeText(c.text, c.x, c.y);
         ctx.fillStyle = c.color;
         ctx.fillText(c.text, c.x, c.y);
         ctx.restore();

@@ -48,14 +48,62 @@ let peerUpdateServer: PeerUpdateServer | null = null;
 let lanEngine: LanEngine | null = null;
 let updater: LanPeerUpdater | null = null;
 
-// Tracks already-attempted peer versions in this session so a cancelled/failed auto-update doesn't loop
+// Tracks already-attempted versions in this session so a cancelled/failed auto-update doesn't loop
 const attemptedAutoVersions = new Set<string>();
 let deferredAutoPeer: LanPeerInfo | null = null;
+let deferredAutoGitHub: UpdateCheckResult | null = null;
 let autoCheckInProgress = false;
+let ownerPollTimer: NodeJS.Timeout | null = null;
 
 function sendToWindow(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
+  }
+}
+
+async function runAutoUpdateFromGitHub(): Promise<void> {
+  if (!isOwnerEdition || !updater || updater.isBusy() || autoCheckInProgress) return;
+  if (!userProfile.autoUpdateFromLan) return;
+
+  autoCheckInProgress = true;
+  try {
+    const check = await updater.checkGitHubUpdate();
+    if (!check.updateAvailable) return;
+
+    const attemptKey = `github@${check.latestVersion}`;
+    if (attemptedAutoVersions.has(attemptKey)) return;
+
+    if (lanEngine?.getActiveRoom()?.status === 'playing') {
+      deferredAutoGitHub = check;
+      return;
+    }
+
+    attemptedAutoVersions.add(attemptKey);
+    deferredAutoGitHub = null;
+    await updater.downloadAndApply(check);
+  } catch {
+    // Fail silently; user can still click Update manually
+  } finally {
+    autoCheckInProgress = false;
+  }
+}
+
+function flushDeferredAutoUpdates(): void {
+  if (lanEngine?.getActiveRoom()?.status === 'playing') return;
+  if (deferredAutoGitHub && isOwnerEdition && updater && !updater.isBusy() && !autoCheckInProgress) {
+    const target = deferredAutoGitHub;
+    deferredAutoGitHub = null;
+    const attemptKey = `github@${target.latestVersion}`;
+    if (!attemptedAutoVersions.has(attemptKey)) {
+      attemptedAutoVersions.add(attemptKey);
+      void updater.downloadAndApply(target);
+      return;
+    }
+  }
+  if (deferredAutoPeer) {
+    const target = deferredAutoPeer;
+    deferredAutoPeer = null;
+    void runAutoUpdateFromPeer(target);
   }
 }
 
@@ -290,11 +338,7 @@ function registerIpc(): void {
   );
   ipcMain.handle('lan:leave-room', () => {
     lanEngine?.leaveOrCloseRoom();
-    if (deferredAutoPeer) {
-      const target = deferredAutoPeer;
-      deferredAutoPeer = null;
-      void runAutoUpdateFromPeer(target);
-    }
+    flushDeferredAutoUpdates();
   });
   ipcMain.handle(
     'lan:host-update-config',
@@ -318,10 +362,8 @@ function registerIpc(): void {
   );
   ipcMain.handle('lan:host-set-status', (_ev, status: 'lobby' | 'playing') => {
     const next = lanEngine?.hostSetStatus(status) ?? null;
-    if (status === 'lobby' && deferredAutoPeer) {
-      const target = deferredAutoPeer;
-      deferredAutoPeer = null;
-      void runAutoUpdateFromPeer(target);
+    if (status === 'lobby') {
+      flushDeferredAutoUpdates();
     }
     return next;
   });
@@ -387,10 +429,8 @@ app.whenReady().then(async () => {
     },
     onRoomUpdated: (room) => {
       sendToWindow('lan:room-updated', room);
-      if ((!room || room.status === 'lobby') && deferredAutoPeer) {
-        const target = deferredAutoPeer;
-        deferredAutoPeer = null;
-        void runAutoUpdateFromPeer(target);
+      if (!room || room.status === 'lobby') {
+        flushDeferredAutoUpdates();
       }
     },
     onGamePacket: (packet) => sendToWindow('lan:game-packet', packet)
@@ -400,12 +440,26 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
 
+  // Owner Edition: automatically check & apply new GitHub Releases on startup and every 5 minutes
+  if (isOwnerEdition) {
+    setTimeout(() => {
+      void runAutoUpdateFromGitHub();
+    }, 2600);
+    ownerPollTimer = setInterval(() => {
+      void runAutoUpdateFromGitHub();
+    }, 5 * 60 * 1000);
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
 });
 
 app.on('before-quit', () => {
+  if (ownerPollTimer) {
+    clearInterval(ownerPollTimer);
+    ownerPollTimer = null;
+  }
   lanEngine?.shutdown();
   peerUpdateServer?.stop();
 });

@@ -111,8 +111,15 @@ export function createVfxState(): ClientVfxState {
 }
 
 export function ingestFxEvents(vfx: ClientVfxState, events: VisualFxEvent[]): void {
+  const MAX_TEXTS = 64;
+  const MAX_PARTICLES = 180;
+  const MAX_SLASHES = 32;
+  const MAX_RINGS = 32;
+  const MAX_BOLTS = 24;
+
   for (const ev of events) {
     if (ev.t === 'txt' && ev.x !== undefined && ev.y !== undefined && ev.v) {
+      if (vfx.texts.length >= MAX_TEXTS) vfx.texts.shift();
       vfx.texts.push({
         x: ev.x,
         y: ev.y,
@@ -124,6 +131,7 @@ export function ingestFxEvents(vfx: ClientVfxState, events: VisualFxEvent[]): vo
         maxLife: ev.k === 'status' || ev.k === 'revive' ? 1.35 : 0.78
       });
     } else if (ev.t === 'slash' && ev.x !== undefined && ev.y !== undefined) {
+      if (vfx.slashes.length >= MAX_SLASHES) vfx.slashes.shift();
       vfx.slashes.push({
         x: ev.x,
         y: ev.y,
@@ -135,6 +143,7 @@ export function ingestFxEvents(vfx: ClientVfxState, events: VisualFxEvent[]): vo
         maxLife: 0.22
       });
     } else if (ev.t === 'ring' && ev.x !== undefined && ev.y !== undefined) {
+      if (vfx.rings.length >= MAX_RINGS) vfx.rings.shift();
       vfx.rings.push({
         x: ev.x,
         y: ev.y,
@@ -144,6 +153,7 @@ export function ingestFxEvents(vfx: ClientVfxState, events: VisualFxEvent[]): vo
         maxLife: 0.42
       });
     } else if (ev.t === 'lightning' && ev.x !== undefined && ev.y !== undefined && ev.x2 !== undefined && ev.y2 !== undefined) {
+      if (vfx.bolts.length >= MAX_BOLTS) vfx.bolts.shift();
       vfx.bolts.push({
         x1: ev.x,
         y1: ev.y,
@@ -154,7 +164,8 @@ export function ingestFxEvents(vfx: ClientVfxState, events: VisualFxEvent[]): vo
         maxLife: 0.2
       });
     } else if (ev.t === 'burst' && ev.x !== undefined && ev.y !== undefined) {
-      const count = Math.min(40, ev.n ?? 12);
+      const avail = Math.max(0, MAX_PARTICLES - vfx.particles.length);
+      const count = Math.min(28, ev.n ?? 12, avail);
       for (let i = 0; i < count; i++) {
         const ang = Math.random() * Math.PI * 2;
         const spd = 65 + Math.random() * 240;
@@ -325,15 +336,10 @@ export function renderDungeonFrame(opts: RenderOptions): { scale: number; offset
     drawProjectile(ctx, p, timeSec);
   }
 
-  // 9. Chain Lightning Bolts
+  // 9. Chain Lightning Bolts (layered alpha strokes instead of shadowBlur)
   for (const b of vfx.bolts) {
     const p = b.life / b.maxLife;
     ctx.save();
-    ctx.globalAlpha = p;
-    ctx.strokeStyle = b.color;
-    ctx.lineWidth = 4;
-    ctx.shadowBlur = 12;
-    ctx.shadowColor = b.color;
     ctx.beginPath();
     ctx.moveTo(b.x1, b.y1);
     const segs = 5;
@@ -344,6 +350,15 @@ export function renderDungeonFrame(opts: RenderOptions): { scale: number; offset
       ctx.lineTo(mx, my);
     }
     ctx.lineTo(b.x2, b.y2);
+    ctx.globalAlpha = p * 0.32;
+    ctx.strokeStyle = b.color;
+    ctx.lineWidth = 11;
+    ctx.stroke();
+    ctx.globalAlpha = p;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
     ctx.restore();
   }
@@ -699,11 +714,14 @@ function drawTelegraph(ctx: CanvasRenderingContext2D, tele: TeleSnap, t: number)
       ctx.beginPath(); ctx.moveTo(tele.x, tele.y); ctx.lineTo(tele.x2, tele.y2); ctx.stroke();
       ctx.setLineDash([]);
     } else {
-      // Blazing ACTIVE LASER BEAM!
-      ctx.shadowBlur = 22;
-      ctx.shadowColor = tele.cl;
+      // Blazing ACTIVE LASER BEAM (layered alpha glow, no shadowBlur)
+      const pulse = 1.1 + Math.sin(t * 40) * 0.12;
       ctx.strokeStyle = tele.cl;
-      ctx.lineWidth = w * (1.1 + Math.sin(t * 40) * 0.12);
+      ctx.globalAlpha = 0.25;
+      ctx.lineWidth = w * (pulse + 0.75);
+      ctx.beginPath(); ctx.moveTo(tele.x, tele.y); ctx.lineTo(tele.x2, tele.y2); ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = w * pulse;
       ctx.beginPath(); ctx.moveTo(tele.x, tele.y); ctx.lineTo(tele.x2, tele.y2); ctx.stroke();
       ctx.strokeStyle = '#FFFFFF';
       ctx.lineWidth = w * 0.42;
@@ -743,8 +761,10 @@ function drawMinion(ctx: CanvasRenderingContext2D, m: { x: number; y: number; r:
   ctx.fillStyle = 'rgba(0,0,0,0.4)';
   ctx.beginPath(); ctx.ellipse(0, m.r, m.r * 0.8, 5, 0, 0, Math.PI * 2); ctx.fill();
 
-  ctx.shadowBlur = 12;
-  ctx.shadowColor = m.cl;
+  ctx.fillStyle = m.cl;
+  ctx.globalAlpha = 0.24;
+  ctx.beginPath(); ctx.arc(0, 0, m.r + 6, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 1;
   ctx.fillStyle = m.hf > 0.1 ? '#FFFFFF' : '#1E1B2E';
   ctx.strokeStyle = m.cl;
   ctx.lineWidth = 2.5;
@@ -753,7 +773,6 @@ function drawMinion(ctx: CanvasRenderingContext2D, m: { x: number; y: number; r:
   // Eerie skull eyes
   ctx.fillStyle = m.cl;
   ctx.beginPath(); ctx.arc(-5, -2, 3, 0, Math.PI * 2); ctx.arc(5, -2, 3, 0, Math.PI * 2); ctx.fill();
-  ctx.shadowBlur = 0;
 
   // Mini hp bar
   if (m.hp < m.mhp) {
@@ -832,16 +851,17 @@ function drawBoss(ctx: CanvasRenderingContext2D, b: BossSnap, t: number): void {
       ctx.moveTo(0, 6); ctx.lineTo(22, -30);
       ctx.stroke();
     }
-    ctx.shadowBlur = 18;
-    ctx.shadowColor = b.cl;
+    const coreR = 16 + Math.sin(t * 5) * 2;
     ctx.fillStyle = b.en === 1 ? '#F43F5E' : b.cl;
-    ctx.beginPath(); ctx.arc(0, 6, 16 + Math.sin(t * 5) * 2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 0.26;
+    ctx.beginPath(); ctx.arc(0, 6, coreR + 10, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.beginPath(); ctx.arc(0, 6, coreR, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#FEF08A';
     ctx.beginPath(); ctx.arc(0, 6, 7, 0, Math.PI * 2); ctx.fill();
     // Glowing slit eyes
     ctx.fillRect(-20, -18, 12, 6);
     ctx.fillRect(8, -18, 12, 6);
-    ctx.shadowBlur = 0;
   } else if (b.bt === 'hydra') {
     // 3 undulating crystalline hydra necks & heads!
     const heads = b.ha.length >= 3 ? b.ha : [Math.PI * 0.3, Math.PI * 0.5, Math.PI * 0.7];
@@ -899,9 +919,10 @@ function drawBoss(ctx: CanvasRenderingContext2D, b: BossSnap, t: number): void {
     ctx.fillStyle = '#E2E8F0';
     ctx.beginPath(); ctx.arc(0, -6, 18, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#34D399';
-    ctx.shadowBlur = 14; ctx.shadowColor = '#34D399';
+    ctx.globalAlpha = 0.3;
+    ctx.beginPath(); ctx.arc(-6, -6, 8.5, 0, Math.PI * 2); ctx.arc(6, -6, 8.5, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.beginPath(); ctx.arc(-6, -6, 4.5, 0, Math.PI * 2); ctx.arc(6, -6, 4.5, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
 
     // Orbiting phylactery runes
     for (let i = 0; i < 3; i++) {
@@ -968,14 +989,16 @@ function drawBoss(ctx: CanvasRenderingContext2D, b: BossSnap, t: number): void {
     ctx.moveTo(0, -b.r); ctx.lineTo(b.r * 0.85, 0); ctx.lineTo(0, b.r); ctx.lineTo(-b.r * 0.85, 0);
     ctx.closePath(); ctx.fill(); ctx.stroke();
 
-    // Supernova core
-    ctx.shadowBlur = 24;
-    ctx.shadowColor = b.cl;
+    // Supernova core (layered alpha halo)
+    const novaR = 18 + Math.sin(t * 7) * 3;
+    ctx.fillStyle = b.cl;
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath(); ctx.arc(0, 0, novaR + 14, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.fillStyle = '#FB7185';
-    ctx.beginPath(); ctx.arc(0, 0, 18 + Math.sin(t * 7) * 3, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(0, 0, novaR, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#FEF08A';
     ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.fill();
-    ctx.shadowBlur = 0;
   }
 
   ctx.restore();
@@ -1081,12 +1104,13 @@ function drawHero(
   // Weapon / Shield silhouette
   if (h.cl === 'knight') {
     if (h.bl === 1) {
-      // Glowing directional Aegis Shield arc!
-      ctx.strokeStyle = '#FEF08A';
-      ctx.lineWidth = 7;
-      ctx.shadowBlur = 14; ctx.shadowColor = '#FBBF24';
+      // Glowing directional Aegis Shield arc (layered glow)
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+      ctx.lineWidth = 14;
       ctx.beginPath(); ctx.arc(0, 0, 27, -1.15, 1.15); ctx.stroke();
-      ctx.shadowBlur = 0;
+      ctx.strokeStyle = '#FEF08A';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.arc(0, 0, 27, -1.15, 1.15); ctx.stroke();
     } else {
       ctx.fillStyle = '#E2E8F0';
       ctx.fillRect(10, 6, 18, 5);
@@ -1139,13 +1163,15 @@ function drawHero(
 function drawProjectile(ctx: CanvasRenderingContext2D, p: ProjSnap, _t: number): void {
   ctx.save();
   ctx.translate(p.x, p.y);
-  ctx.shadowBlur = p.e === 1 ? 10 : 8;
-  ctx.shadowColor = p.cl;
 
   if (p.k === 'arrow') {
     const a = Math.atan2(p.vy, p.vx);
     ctx.rotate(a);
     ctx.strokeStyle = p.cl;
+    ctx.globalAlpha = 0.28;
+    ctx.lineWidth = Math.max(7, p.r * 1.25);
+    ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(10, 0); ctx.stroke();
+    ctx.globalAlpha = 1;
     ctx.lineWidth = Math.max(3, p.r * 0.55);
     ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(10, 0); ctx.stroke();
     ctx.fillStyle = '#FFFFFF';
@@ -1154,9 +1180,15 @@ function drawProjectile(ctx: CanvasRenderingContext2D, p: ProjSnap, _t: number):
     const a = Math.atan2(p.vy, p.vx);
     ctx.rotate(a);
     ctx.fillStyle = p.cl;
+    ctx.globalAlpha = 0.28;
+    ctx.beginPath(); ctx.arc(0, 0, p.r * 1.45, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.beginPath(); ctx.moveTo(p.r * 1.6, 0); ctx.lineTo(0, -p.r * 0.7); ctx.lineTo(-p.r, 0); ctx.lineTo(0, p.r * 0.7); ctx.closePath(); ctx.fill();
   } else {
     ctx.fillStyle = p.cl;
+    ctx.globalAlpha = p.e === 1 ? 0.3 : 0.24;
+    ctx.beginPath(); ctx.arc(0, 0, p.r * (p.e === 1 ? 1.65 : 1.5), 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
     ctx.beginPath(); ctx.arc(0, 0, p.r, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#FFFFFF';
     ctx.beginPath(); ctx.arc(0, 0, p.r * 0.48, 0, Math.PI * 2); ctx.fill();

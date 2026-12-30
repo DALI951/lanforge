@@ -554,52 +554,59 @@ export class SwarmSimulation {
     }
     state.fleets = remaining;
 
-    // 3) Optional Mid-Space Fleet Clashes (opposite-side head-on collisions)
+    // 3) Optional Mid-Space Fleet Clashes (sweep-and-prune on X for O(N log N) even with 200+ fleets!)
     if (state.settings.clashesEnabled && state.fleets.length >= 2) {
-      const n = state.fleets.length;
-      const positions = new Array<{ x: number; y: number }>(n);
-      for (let i = 0; i < n; i++) {
+      const active: Array<{ fleet: FleetGroup; x: number; y: number }> = [];
+      for (let i = 0; i < state.fleets.length; i++) {
         const f = state.fleets[i];
-        positions[i] = evalQuadratic(f.originX, f.originY, f.ctrlX, f.ctrlY, f.targetX, f.targetY, f.progress);
+        if (f.ships <= 0 || f.progress < 0.08 || f.progress > 0.92) continue;
+        const pos = evalQuadratic(f.originX, f.originY, f.ctrlX, f.ctrlY, f.targetX, f.targetY, f.progress);
+        active.push({ fleet: f, x: pos.x, y: pos.y });
       }
 
-      for (let i = 0; i < n; i++) {
-        const a = state.fleets[i];
-        if (a.ships <= 0 || a.progress < 0.08 || a.progress > 0.92) continue;
-        for (let j = i + 1; j < n; j++) {
-          const b = state.fleets[j];
-          if (b.ships <= 0 || b.progress < 0.08 || b.progress > 0.92) continue;
-          if (areCommandersAllied(state.mode, state.commanders, a.ownerIdx, b.ownerIdx)) continue;
-          if (a.clashedWith.has(b.id)) continue;
+      if (active.length >= 2) {
+        active.sort((a, b) => a.x - b.x);
+        const n = active.length;
+        for (let i = 0; i < n; i++) {
+          const itemA = active[i];
+          const a = itemA.fleet;
+          if (a.ships <= 0) continue;
+          for (let j = i + 1; j < n; j++) {
+            const itemB = active[j];
+            const dx = itemB.x - itemA.x;
+            if (dx > 32) break; // Sweep-and-prune early exit!
+            const b = itemB.fleet;
+            if (b.ships <= 0) continue;
+            if (areCommandersAllied(state.mode, state.commanders, a.ownerIdx, b.ownerIdx)) continue;
+            if (a.clashedWith.has(b.id)) continue;
 
-          const pa = positions[i];
-          const pb = positions[j];
-          const distSq = (pa.x - pb.x) ** 2 + (pa.y - pb.y) ** 2;
-          if (distSq <= 32 * 32) {
-            a.clashedWith.add(b.id);
-            b.clashedWith.add(a.id);
+            const dy = itemB.y - itemA.y;
+            if (dx * dx + dy * dy <= 32 * 32) {
+              a.clashedWith.add(b.id);
+              b.clashedWith.add(a.id);
 
-            const loss = Math.min(a.ships, b.ships);
-            a.ships -= loss;
-            b.ships -= loss;
-            state.commanders[a.ownerIdx].shipsLostInClash += loss;
-            state.commanders[b.ownerIdx].shipsLostInClash += loss;
+              const loss = Math.min(a.ships, b.ships);
+              a.ships -= loss;
+              b.ships -= loss;
+              state.commanders[a.ownerIdx].shipsLostInClash += loss;
+              state.commanders[b.ownerIdx].shipsLostInClash += loss;
 
-            this.cbs.onClash?.(
-              (pa.x + pb.x) * 0.5,
-              (pa.y + pb.y) * 0.5,
-              state.commanders[a.ownerIdx].color,
-              state.commanders[b.ownerIdx].color,
-              Math.min(1, loss / 18),
-              a.id,
-              a.ships,
-              b.id,
-              b.ships
-            );
+              this.cbs.onClash?.(
+                (itemA.x + itemB.x) * 0.5,
+                (itemA.y + itemB.y) * 0.5,
+                state.commanders[a.ownerIdx].color,
+                state.commanders[b.ownerIdx].color,
+                Math.min(1, loss / 18),
+                a.id,
+                a.ships,
+                b.id,
+                b.ships
+              );
+            }
           }
         }
+        state.fleets = state.fleets.filter((f) => f.ships > 0);
       }
-      state.fleets = state.fleets.filter((f) => f.ships > 0);
     }
 
     // 4) Resolve fleet arrivals & planetary captures
@@ -696,8 +703,21 @@ export class SwarmSimulation {
         this.finishMatch(-1, 'B', 'conquest');
         return;
       }
-    } else if (state.commanders.length >= 2 && activeCommanders.length === 1) {
-      this.finishMatch(activeCommanders[0].idx, null, 'conquest');
+      if (!teamAAlive && !teamBAlive && state.commanders.length >= 2) {
+        const scoreA = state.commanders.filter((c) => c.team === 'A').reduce((s, c) => s + c.planetsCaptured, 0);
+        const scoreB = state.commanders.filter((c) => c.team === 'B').reduce((s, c) => s + c.planetsCaptured, 0);
+        this.finishMatch(-1, scoreA >= scoreB ? 'A' : 'B', 'conquest');
+        return;
+      }
+    } else if (state.commanders.length >= 2 && activeCommanders.length <= 1) {
+      if (activeCommanders.length === 1) {
+        this.finishMatch(activeCommanders[0].idx, null, 'conquest');
+      } else {
+        const best = [...state.commanders].sort(
+          (a, b) => (b.eliminatedAt ?? 0) - (a.eliminatedAt ?? 0) || b.planetsCaptured - a.planetsCaptured
+        )[0];
+        this.finishMatch(best ? best.idx : 0, null, 'conquest');
+      }
       return;
     }
 

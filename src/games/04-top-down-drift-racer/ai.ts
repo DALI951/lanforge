@@ -99,6 +99,20 @@ export function computeAiInput(
 
   const wantsBrake = upcomingCurv > 0.0056 && speed > 440 && Math.abs(angleError) > 0.58;
 
+  // Stuck / wall-pin recovery: if nearly stopped and facing sharply away from target, briefly reverse-turn
+  const stuckAgainstWall = car.totalSpeed < 38 && Math.abs(angleError) > 1.75;
+  if (stuckAgainstWall) {
+    return {
+      throttle: false,
+      brake: true,
+      left: angleError > 0,
+      right: angleError <= 0,
+      drift: false,
+      nitro: false,
+      gadget: false
+    };
+  }
+
   // Use Nitro on straightaways
   const straightAhead = Math.abs(angleError) < 0.14 && upcomingCurv < 0.0022;
   const wantsNitro =

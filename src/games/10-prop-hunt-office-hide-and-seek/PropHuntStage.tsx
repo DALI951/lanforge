@@ -546,7 +546,8 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
         simRef.current?.setPlayerInput(fromId, pkt.input);
       } else if (!room.isHost && pkt.t === 'ph:snap') {
         const ref = snapshotsRef.current;
-        ref.prev = ref.curr ?? pkt;
+        const roundChanged = !ref.curr || ref.curr.round !== pkt.round;
+        ref.prev = roundChanged ? pkt : ref.curr;
         ref.curr = pkt;
         ref.currTime = performance.now();
       } else if (!room.isHost && pkt.t === 'ph:ev') {
@@ -595,11 +596,11 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
 
-    // Offscreen shadow canvas for Seeker raycast fog-of-war
+    // Offscreen half-res shadow canvas for Seeker raycast fog-of-war (4x faster fill/composite)
     if (!shadowCanvasRef.current) {
       const sc = document.createElement('canvas');
-      sc.width = WORLD_W;
-      sc.height = WORLD_H;
+      sc.width = Math.round(WORLD_W * 0.5);
+      sc.height = Math.round(WORLD_H * 0.5);
       shadowCanvasRef.current = sc;
     }
 
@@ -684,7 +685,7 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
 
       if (cv && wrap && curr) {
         const rect = wrap.getBoundingClientRect();
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
         const tw = Math.max(1, Math.round(rect.width * dpr));
         const th = Math.max(1, Math.round(rect.height * dpr));
         if (cv.width !== tw || cv.height !== th) {
@@ -767,15 +768,26 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
 
         // 2. Seeker raycasted light glow cones UNDER actors (visible to Hiders & Spectators!)
         const seekers = interpPlayers.filter((p) => p.role === 'seeker' && p.al && p.st <= 0);
+        let mySeekerCone: { x: number; y: number }[] | null = null;
         if (curr.phase === 'hunt') {
           for (const s of seekers) {
-            const cone = computeVisibilityCone(s.x, s.y, s.a, 0.68, 355, segments, 42);
+            const isSelfSeeker = isSeekerView && s.id === me?.id;
+            const cone = computeVisibilityCone(
+              s.x,
+              s.y,
+              s.a,
+              isSelfSeeker ? 0.72 : 0.68,
+              isSelfSeeker ? 360 : 355,
+              segments,
+              isSelfSeeker ? 44 : 36
+            );
+            if (isSelfSeeker) mySeekerCone = cone;
             ctx.save();
             ctx.beginPath();
             cone.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
             ctx.closePath();
             const g = ctx.createRadialGradient(s.x, s.y, 12, s.x, s.y, 355);
-            if (isSeekerView && s.id === me?.id) {
+            if (isSelfSeeker) {
               g.addColorStop(0, 'rgba(254, 249, 195, 0.24)');
               g.addColorStop(0.55, 'rgba(56, 189, 248, 0.11)');
               g.addColorStop(1, 'rgba(56, 189, 248, 0.0)');
@@ -996,32 +1008,35 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
           ctx.restore();
         }
 
-        // 7. Seeker Fog-of-War Raycast Occlusion Overlay (strictly for Seeker perspective during Hunt!)
+        // 7. Seeker Fog-of-War Raycast Occlusion Overlay (half-res offscreen + reused cone)
         if (isSeekerView && me && curr.phase === 'hunt' && shadowCanvasRef.current) {
-          const sctx = shadowCanvasRef.current.getContext('2d')!;
-          sctx.clearRect(0, 0, WORLD_W, WORLD_H);
-          sctx.fillStyle = 'rgba(3, 9, 12, 0.68)';
-          sctx.fillRect(0, 0, WORLD_W, WORLD_H);
-
+          const sc = shadowCanvasRef.current;
+          const sctx = sc.getContext('2d')!;
           sctx.save();
+          sctx.setTransform(1, 0, 0, 1, 0, 0);
+          sctx.clearRect(0, 0, sc.width, sc.height);
+          sctx.fillStyle = 'rgba(3, 9, 12, 0.68)';
+          sctx.fillRect(0, 0, sc.width, sc.height);
+
+          sctx.scale(0.5, 0.5);
           sctx.globalCompositeOperation = 'destination-out';
           // Ambient close awareness aura
-          const amb = computeAmbientPolygon(me.x, me.y, 82, segments, 30);
+          const amb = computeAmbientPolygon(me.x, me.y, 82, segments, 24);
           sctx.fillStyle = 'rgba(0,0,0,1)';
           sctx.beginPath();
           amb.forEach((pt, i) => (i === 0 ? sctx.moveTo(pt.x, pt.y) : sctx.lineTo(pt.x, pt.y)));
           sctx.closePath();
           sctx.fill();
 
-          // Main directional scanner cone
-          const cone = computeVisibilityCone(me.x, me.y, me.a, 0.72, 360, segments, 48);
+          // Reuse already-computed directional scanner cone (or compute if stunned)
+          const cone = mySeekerCone ?? computeVisibilityCone(me.x, me.y, me.a, 0.72, 360, segments, 40);
           sctx.beginPath();
           cone.forEach((pt, i) => (i === 0 ? sctx.moveTo(pt.x, pt.y) : sctx.lineTo(pt.x, pt.y)));
           sctx.closePath();
           sctx.fill();
           sctx.restore();
 
-          ctx.drawImage(shadowCanvasRef.current, 0, 0);
+          ctx.drawImage(sc, 0, 0, WORLD_W, WORLD_H);
         }
 
         // 8. Over-fog acoustic Whistle Taunt ripples (always audible/visible through walls!)
@@ -1183,7 +1198,8 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
     audioRef.current?.unlock();
     const wp = toWorldCoords(ev);
     mouseWorldRef.current = wp;
-    const me = hud.me;
+    const liveSnap = snapshotsRef.current.curr;
+    const me = liveSnap?.players.find((p) => p.id === room.selfPlayerId) ?? hud.me;
     if (!me || !me.al) return;
 
     if (ev.button === 2) {

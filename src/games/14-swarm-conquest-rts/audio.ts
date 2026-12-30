@@ -18,19 +18,27 @@ class SwarmAudioEngine {
 
   unlock(): void {
     if (this.muted) return;
-    if (!this.ctx) {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AC) this.ctx = new AC();
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    try {
+      if (!this.ctx) {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AC) this.ctx = new AC();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Ignore WebAudio init errors on restricted devices
     }
   }
 
   private getCtx(): AudioContext | null {
     if (this.muted) return null;
     if (!this.ctx) return null;
-    if (this.ctx.state === 'suspended') return null;
+    if (this.ctx.state === 'closed') return null;
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+      return null;
+    }
     return this.ctx;
   }
 

@@ -281,7 +281,7 @@ export class LanEngine {
       defaultSettings[s.key] = s.defaultValue;
     }
 
-    const wss = new WebSocketServer({ host: '0.0.0.0', port: 0 });
+    const wss = new WebSocketServer({ host: '0.0.0.0', port: 0, perMessageDeflate: false });
     await new Promise<void>((resolve, reject) => {
       wss.once('listening', resolve);
       wss.once('error', reject);
@@ -333,7 +333,8 @@ export class LanEngine {
       startedAt: null
     };
 
-    wss.on('connection', (ws) => {
+    wss.on('connection', (ws, req) => {
+      req.socket?.setNoDelay(true);
       let boundPlayerId: string | null = null;
 
       ws.on('message', (raw) => {
@@ -459,7 +460,10 @@ export class LanEngine {
           sock.send(pingMsg);
         }
       }
-      this.broadcastRoomState();
+      // Avoid unnecessary full-room React re-renders every 3s while players are actively in-game
+      if (this.hostRoom.status === 'lobby') {
+        this.broadcastRoomState();
+      }
     }, 3000);
 
     this.broadcastRoomState();
@@ -576,10 +580,12 @@ export class LanEngine {
 
     return new Promise<ActiveRoomState>((resolve, reject) => {
       let resolved = false;
-      const ws = new WebSocket(url, { handshakeTimeout: 5000 });
+      const ws = new WebSocket(url, { handshakeTimeout: 5000, perMessageDeflate: false });
       this.clientWs = ws;
 
       ws.on('open', () => {
+        const rawSock = (ws as unknown as { _socket?: { setNoDelay?: (v: boolean) => void } })._socket;
+        rawSock?.setNoDelay?.(true);
         ws.send(
           JSON.stringify({
             type: 'join',
@@ -788,7 +794,9 @@ export class LanEngine {
 
   private relayGamePacket(packet: { fromId: string; fromName: string; payload: unknown }): void {
     const msg = JSON.stringify({ type: 'game:packet', ...packet });
-    for (const sock of this.clientSockets.values()) {
+    for (const [clientId, sock] of this.clientSockets.entries()) {
+      // Never echo a client's own packet back to itself (halves Wi-Fi traffic and prevents duplicate processing)
+      if (clientId === packet.fromId) continue;
       if (sock.readyState === WebSocket.OPEN) {
         sock.send(msg);
       }

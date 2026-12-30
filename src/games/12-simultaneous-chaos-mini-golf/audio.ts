@@ -61,6 +61,7 @@ export class GolfAudio {
 
   play(kind: SoundKind, intensity = 1): void {
     if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+    try {
     const t = this.ctx.currentTime;
     const v = Math.max(0.15, Math.min(1.2, intensity));
 
@@ -171,6 +172,9 @@ export class GolfAudio {
         });
         break;
       }
+    }
+    } catch {
+      // Safe audio playback fallback
     }
   }
 

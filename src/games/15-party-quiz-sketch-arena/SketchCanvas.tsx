@@ -247,6 +247,8 @@ export const SketchCanvas = React.forwardRef<SketchCanvasHandle, SketchCanvasPro
         if ((e.ctrlKey || e.metaKey) && k === 'z') {
           e.preventDefault();
           handleUndo();
+        } else if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) {
+          return;
         } else if (k === 'b') {
           setTool('brush');
         } else if (k === 'f') {
@@ -308,7 +310,7 @@ export const SketchCanvas = React.forwardRef<SketchCanvasHandle, SketchCanvasPro
       onBrushStrokeTick?.();
 
       if (flushTimerRef.current === null) {
-        flushTimerRef.current = window.setInterval(flushPending, 33);
+        flushTimerRef.current = window.setInterval(flushPending, 50);
       }
     };
 
@@ -318,14 +320,15 @@ export const SketchCanvas = React.forwardRef<SketchCanvasHandle, SketchCanvasPro
       if (!ctx || !lastPtRef.current) return;
       const [x, y] = toCanvasPt(e);
       const [lx, ly] = lastPtRef.current;
-      if (x === lx && y === ly) return;
+      // Skip sub-2.5px micro-jitter to cut WebSocket bandwidth while keeping smooth curves
+      if (Math.hypot(x - lx, y - ly) < 2.5) return;
       const effectiveColor = tool === 'eraser' ? 11 : colorIdx;
       drawSegment(ctx, lx, ly, x, y, effectiveColor, brushSize);
       pendingSegsRef.current.push([lx, ly, x, y, effectiveColor, brushSize]);
       lastPtRef.current = [x, y];
     };
 
-    const endStroke = () => {
+    const endStroke = useCallback(() => {
       if (!drawingRef.current) return;
       drawingRef.current = false;
       lastPtRef.current = null;
@@ -335,7 +338,12 @@ export const SketchCanvas = React.forwardRef<SketchCanvasHandle, SketchCanvasPro
         window.clearInterval(flushTimerRef.current);
         flushTimerRef.current = null;
       }
-    };
+    }, [flushPending]);
+
+    useEffect(() => {
+      window.addEventListener('blur', endStroke);
+      return () => window.removeEventListener('blur', endStroke);
+    }, [endStroke]);
 
     return (
       <div className="pq-easel-wrap">

@@ -245,18 +245,38 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     return unsub;
   }, [room.isHost, selfId, sendRawPacket, pushFloatingReaction]);
 
-  // Smooth 60fps monotonic countdown interpolation between host snapshots
+  // Throttled countdown interpolation (~12-15Hz, zero 60Hz React re-render churn!)
   useEffect(() => {
     let raf = 0;
-    const step = () => {
-      const elapsed = performance.now() - snapRecvTimeRef.current;
-      const nextRem = Math.max(0, snapRemRef.current - elapsed);
-      setDisplayRemainingMs(nextRem);
+    let lastEmit = 0;
+    let lastVal = -1;
+    const step = (now: number) => {
+      const snap = snapshotRef.current;
+      const interval = snap?.phase === 'active' ? 75 : 220;
+      if (now - lastEmit >= interval) {
+        lastEmit = now;
+        const elapsed = now - snapRecvTimeRef.current;
+        const nextRem = Math.max(0, Math.round(snapRemRef.current - elapsed));
+        if (nextRem !== lastVal) {
+          lastVal = nextRem;
+          setDisplayRemainingMs(nextRem);
+        }
+      }
       raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  const sendReaction = useCallback(
+    (emoji: ReactionEmoji) => {
+      if (reactionCooldown) return;
+      setReactionCooldown(true);
+      dispatchIntent({ v: 1, t: 'c:reaction', emoji });
+      window.setTimeout(() => setReactionCooldown(false), 380);
+    },
+    [reactionCooldown, dispatchIntent]
+  );
 
   // Shift+1..6 global quick reaction hotkeys
   useEffect(() => {
@@ -276,17 +296,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  });
-
-  const sendReaction = useCallback(
-    (emoji: ReactionEmoji) => {
-      if (reactionCooldown) return;
-      setReactionCooldown(true);
-      dispatchIntent({ v: 1, t: 'c:reaction', emoji });
-      window.setTimeout(() => setReactionCooldown(false), 380);
-    },
-    [reactionCooldown, dispatchIntent]
-  );
+  }, [reactionCooldown, sendReaction]);
 
   const toggleMute = () => {
     const next = partyAudio.toggleMute();
@@ -378,11 +388,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   const me = snapshot.players.find((p) => p.id === selfId);
   const remainingSec = Math.ceil(displayRemainingMs / 1000);
   const isArtist = Boolean(snapshot.sketch && snapshot.sketch.artistId === selfId);
-  const canPickWord = Boolean(
-    snapshot.sketch &&
-      (snapshot.sketch.artistId === selfId ||
-        (room.isHost && !snapshot.sketch.artistIsBot))
-  );
+  const canPickWord = isArtist;
   const sortedPlayers = [...snapshot.players].sort((a, b) => a.rank - b.rank);
 
   const roundIcon =

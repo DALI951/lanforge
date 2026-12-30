@@ -9,6 +9,7 @@ export class DriftAudioEngine {
   private engineOsc2: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
+  private screechSrc: AudioBufferSourceNode | null = null;
   private screechFilter: BiquadFilterNode | null = null;
   private screechGain: GainNode | null = null;
   private noiseBuffer: AudioBuffer | null = null;
@@ -122,6 +123,7 @@ export class DriftAudioEngine {
       screechGain.connect(master);
       screechSrc.start();
 
+      this.screechSrc = screechSrc;
       this.screechFilter = screechFilter;
       this.screechGain = screechGain;
       this.unlocked = true;
@@ -309,6 +311,7 @@ export class DriftAudioEngine {
     try {
       this.engineOsc1?.stop();
       this.engineOsc2?.stop();
+      this.screechSrc?.stop();
       this.ctx?.close();
     } catch {
       // Ignore cleanup errors

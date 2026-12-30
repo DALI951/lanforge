@@ -328,8 +328,10 @@ export class LightCycleRenderer {
     }
 
     // Clamp particles to protect low-end GPUs in chaotic 10-bike crashes
-    if (this.sparks.length > 260) this.sparks.splice(0, this.sparks.length - 260);
-    if (this.shards.length > 260) this.shards.splice(0, this.shards.length - 260);
+    if (this.sparks.length > 200) this.sparks.splice(0, this.sparks.length - 200);
+    if (this.shards.length > 200) this.shards.splice(0, this.shards.length - 200);
+    if (this.rings.length > 32) this.rings.splice(0, this.rings.length - 32);
+    if (this.callouts.length > 16) this.callouts.splice(0, this.callouts.length - 16);
 
     if (this.shakeMag > 0.1) {
       this.shakeMag *= Math.pow(0.015, dt);
@@ -506,7 +508,7 @@ export class LightCycleRenderer {
     const rect = canvas.getBoundingClientRect();
     if (rect.width < 10 || rect.height < 10) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const tw = Math.round(rect.width * dpr);
     const th = Math.round(rect.height * dpr);
     if (canvas.width !== tw || canvas.height !== th) {

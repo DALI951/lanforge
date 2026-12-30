@@ -135,11 +135,13 @@ export class BlastGridSimulation {
     this.height = dims.height;
 
     const isTeamMode = this.settings.mode === 'Team Blast';
-    const anyAssigned = this.configs.some((c) => c.team === 'A' || c.team === 'B');
+    const hasTeamA = this.configs.some((c) => c.team === 'A');
+    const hasTeamB = this.configs.some((c) => c.team === 'B');
+    const useExplicitTeams = isTeamMode && hasTeamA && hasTeamB;
 
     this.players = this.configs.map((cfg, idx) => {
       const team: 'A' | 'B' | 'FFA' = isTeamMode
-        ? (anyAssigned && cfg.team !== 'FFA' ? cfg.team : idx % 2 === 0 ? 'A' : 'B')
+        ? (useExplicitTeams && cfg.team !== 'FFA' ? cfg.team : idx % 2 === 0 ? 'A' : 'B')
         : 'FFA';
       return {
         id: cfg.id,
@@ -1142,6 +1144,9 @@ export class BlastGridSimulation {
     this.killFeed.unshift(entry);
     if (this.killFeed.length > 6) this.killFeed.pop();
 
+    const deathX = victim.x;
+    const deathY = victim.y;
+
     // Activate Ghost Revenge Rail Cart if enabled!
     if (this.settings.revengeCarts) {
       victim.ghost = true;
@@ -1153,8 +1158,8 @@ export class BlastGridSimulation {
 
     this.emit({
       kind: 'death',
-      x: victim.x,
-      y: victim.y,
+      x: deathX,
+      y: deathY,
       text: cause === 'ghost' ? 'REVENGE KO!' : cause === 'iron' ? 'CRUSHED!' : 'ELIMINATED!',
       color: victim.color,
       killFeed: entry

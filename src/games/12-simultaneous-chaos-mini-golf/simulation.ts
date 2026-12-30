@@ -290,6 +290,9 @@ export class MiniGolfHostSim {
   }
 
   emit = (ev: Omit<SimEvent, 'id'>): void => {
+    if (this.pendingEvents.length >= 64) {
+      this.pendingEvents.shift();
+    }
     this.pendingEvents.push({ ...ev, id: this.eventSeq++ });
   };
 
@@ -331,6 +334,15 @@ export class MiniGolfHostSim {
     if (!ball || ball.finished || !ball.heldPowerUp) return false;
 
     const kind = ball.heldPowerUp;
+    if (kind === 'jump') {
+      const jumped = triggerJumpHop(ball);
+      if (!jumped) return false;
+      ball.heldPowerUp = null;
+      ball.powerUpsUsed += 1;
+      this.emit({ kind: 'jump', x: ball.x, y: ball.y, text: 'HOP!', playerId: ball.id });
+      return true;
+    }
+
     ball.heldPowerUp = null;
     ball.powerUpsUsed += 1;
 
@@ -378,11 +390,6 @@ export class MiniGolfHostSim {
         ball.cubeTimer = 5.5;
       }
       this.emit({ kind: 'cube', x: ball.x, y: ball.y, text: hitCount > 0 ? 'CUBED!' : 'CUBE MODE!', playerId: ball.id });
-    } else if (kind === 'jump') {
-      const jumped = triggerJumpHop(ball);
-      if (jumped) {
-        this.emit({ kind: 'jump', x: ball.x, y: ball.y, text: 'HOP!', playerId: ball.id });
-      }
     }
     return true;
   }

@@ -283,8 +283,14 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             ingestSimEvents(visualsRef.current, freshEvents, hole);
             playSoundForEvents(audioRef.current, freshEvents);
           }
+          const phaseOrHoleChanged =
+            !hudSnapRef.current ||
+            hudSnapRef.current.phase !== msg.phase ||
+            hudSnapRef.current.holeIdx !== msg.holeIdx;
           hudSnapRef.current = msg;
-          setHudSnap(msg);
+          if (phaseOrHoleChanged) {
+            setHudSnap(msg);
+          }
         }
       }
     });
@@ -350,9 +356,15 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     window.lanforge?.lan.sendGamePacket(snap);
   }, [practiceBots, soloHumanOnly]);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts + window blur aim cleanup
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+        e.preventDefault();
+      }
       if (e.code === 'Space' || e.key === 'e' || e.key === 'E') {
         e.preventDefault();
         triggerPowerUp();
@@ -371,8 +383,19 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         }
       }
     };
+    const onBlur = () => {
+      if (aimRef.current.active) {
+        aimRef.current.active = false;
+        pointerDownWorldRef.current = null;
+        canvasRef.current?.classList.remove('is-dragging');
+      }
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('blur', onBlur);
+    };
   }, [triggerPowerUp, toggleMute]);
 
   // Pointer slingshot coordinate helper
@@ -493,7 +516,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     const resize = () => {
       const parent = canvas.parentElement;
       if (!parent) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const w = Math.max(320, parent.clientWidth);
       const h = Math.max(200, parent.clientHeight);
       canvas.width = Math.round(w * dpr);
@@ -534,8 +557,14 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             playSoundForEvents(audioRef.current, lastSnap.events);
           }
           window.lanforge?.lan.sendGamePacket(lastSnap);
+          const phaseOrHoleChanged =
+            !hudSnapRef.current ||
+            hudSnapRef.current.phase !== lastSnap.phase ||
+            hudSnapRef.current.holeIdx !== lastSnap.holeIdx;
           hudSnapRef.current = lastSnap;
-          setHudSnap(lastSnap);
+          if (phaseOrHoleChanged) {
+            setHudSnap(lastSnap);
+          }
         }
         hole = sim.currentHole;
         players = sim.players;
@@ -572,7 +601,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
 
       stepVisuals(visualsRef.current, dt);
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const cw = canvas.width / dpr;
       const ch = canvas.height / dpr;
 
@@ -616,6 +645,9 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         const sb = balls.find((b) => b.id === roomRef.current.selfPlayerId);
         setSelfAtRest(Boolean(sb && !sb.finished && sb.atRest));
         setUiBalls(balls.map((b) => ({ ...b })));
+        if (hudSnapRef.current) {
+          setHudSnap(hudSnapRef.current);
+        }
       }
 
       rafId = requestAnimationFrame(frame);

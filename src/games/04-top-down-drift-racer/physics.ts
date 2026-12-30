@@ -413,7 +413,7 @@ function updateTrackSurfaceAndProgress(
   const dotTrack = Math.cos(car.angle) * closest.tx + Math.sin(car.angle) * closest.ty;
   car.wrongWay = dotTrack < -0.45 && car.totalSpeed > 90;
 
-  // Checkpoint progression (anti-cheat lap validation)
+  // Checkpoint progression (anti-cheat sequential lap validation)
   const n = track.samples.length;
   const numCp = track.checkpointIndices.length;
   const cpIdx = Math.floor((closest.segIdx / n) * numCp);
@@ -422,7 +422,7 @@ function updateTrackSurfaceAndProgress(
     const prevFrac = prevSegIdx / n;
     const curFrac = closest.segIdx / n;
     const visitedCount = countBits(car.checkpointsVisited);
-    if (prevFrac > 0.72 && curFrac < 0.28 && visitedCount >= 5) {
+    if (prevFrac > 0.72 && curFrac < 0.28 && visitedCount >= 5 && car.maxCheckpoint >= numCp - 2) {
       // Legitimate completed lap!
       const lapTime = Math.max(100, ctx.raceTimeMs - car.lapStartMs);
       car.lastLapMs = lapTime;
@@ -435,10 +435,10 @@ function updateTrackSurfaceAndProgress(
       car.maxCheckpoint = 0;
     }
   } else {
-    // Allow forward checkpoint skipping by <= 2 (in case of shortcut jumps)
-    if (cpIdx <= car.maxCheckpoint + 2 || cpIdx >= numCp - 1) {
+    // Strictly forward sequential progression (allow skipping <= 2 for shortcut jump ramps)
+    if (cpIdx > car.maxCheckpoint && cpIdx <= car.maxCheckpoint + 2) {
       car.checkpointsVisited |= 1 << cpIdx;
-      if (cpIdx > car.maxCheckpoint) car.maxCheckpoint = cpIdx;
+      car.maxCheckpoint = cpIdx;
     }
   }
   car.currentLapMs = Math.max(0, ctx.raceTimeMs - car.lapStartMs);

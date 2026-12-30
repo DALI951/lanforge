@@ -419,6 +419,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       world.shakeMag = Math.max(world.shakeMag, ev.amount ?? 6);
       break;
     case 'ring':
+      if (world.rings.length >= 30) world.rings.shift();
       world.rings.push({
         x: ev.x ?? 0,
         y: ev.y ?? 0,
@@ -431,6 +432,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       });
       break;
     case 'beam':
+      if (world.beams.length >= 16) world.beams.shift();
       world.beams.push({
         x1: ev.x ?? 0,
         y1: ev.y ?? 0,
@@ -443,6 +445,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       });
       break;
     case 'slash':
+      if (world.slashes.length >= 16) world.slashes.shift();
       world.slashes.push({
         x: ev.x ?? 0,
         y: ev.y ?? 0,
@@ -455,6 +458,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       });
       break;
     case 'callout':
+      if (world.callouts.length >= 14) world.callouts.shift();
       world.callouts.push({
         x: ev.x ?? ARENA_W * 0.5,
         y: ev.y ?? 200,
@@ -467,7 +471,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       });
       break;
     case 'hit': {
-      const n = ev.count ?? 10;
+      const n = Math.min(ev.count ?? 10, Math.max(0, 220 - world.sparks.length));
       const hx = ev.x ?? 0;
       const hy = ev.y ?? 0;
       for (let i = 0; i < n; i++) {
@@ -485,6 +489,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
           gravity: 520
         });
       }
+      if (world.rings.length >= 30) world.rings.shift();
       world.rings.push({
         x: hx,
         y: hy,
@@ -504,6 +509,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       world.shakeMag = Math.max(world.shakeMag, Math.min(22, er * 0.14));
       world.flashAlpha = Math.max(world.flashAlpha, 0.22);
       world.flashColor = ev.color ?? '#FB923C';
+      if (world.rings.length >= 29) world.rings.splice(0, 2);
       world.rings.push({
         x: ex,
         y: ey,
@@ -524,7 +530,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
         life: 0.22,
         maxLife: 0.22
       });
-      const count = ev.count ?? 28;
+      const count = Math.min(ev.count ?? 28, Math.max(0, 220 - world.sparks.length));
       for (let i = 0; i < count; i++) {
         const a = Math.random() * Math.PI * 2;
         const spd = 80 + Math.random() * er * 4.5;
@@ -546,7 +552,7 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
       const sx = ev.x ?? 0;
       const sy = ev.y ?? 0;
       const sw = ev.width ?? 120;
-      const count = ev.count ?? 12;
+      const count = Math.min(ev.count ?? 12, Math.max(0, 90 - world.debris.length));
       for (let i = 0; i < count; i++) {
         world.debris.push({
           x: sx + (Math.random() - 0.5) * sw,
@@ -596,7 +602,8 @@ export function applyEventLocally(world: WorldState, ev: SimEvent): void {
         life: 0.38,
         maxLife: 0.38
       });
-      for (let i = 0; i < 24; i++) {
+      const koSparks = Math.min(24, Math.max(0, 220 - world.sparks.length));
+      for (let i = 0; i < koSparks; i++) {
         const a = Math.random() * Math.PI * 2;
         const spd = 140 + Math.random() * 520;
         world.sparks.push({
@@ -752,6 +759,12 @@ export function startNextRound(world: WorldState, forceArenaIndex?: number): voi
   world.lasers = makeLasersForArena(nextIdx);
   world.projectiles = [];
   world.crates = [];
+  world.debris = [];
+  world.beams = [];
+  world.rings = [];
+  world.sparks = [];
+  world.callouts = [];
+  world.slashes = [];
   world.roundTime = 0;
   world.suddenDeath = false;
   world.suddenDeathTimer = 0;
@@ -859,6 +872,7 @@ export function rematchWorld(world: WorldState): void {
     f.damageDealt = 0;
     f.crownScore = 0;
     f.lives = world.mode === 'Solo Tower' ? 3 : world.mode === 'King of the Sky' ? 99 : 1;
+    f.weapon = 'unarmed';
     f.hp = f.maxHp;
     f.alive = true;
   }
@@ -1487,6 +1501,7 @@ function fireWeapon(
       // Blast fighters inside wide sonic cone
       for (const other of world.fighters) {
         if (other.id === f.id || !other.alive) continue;
+        if (f.team !== 'FFA' && other.team === f.team) continue;
         const [ox, oy] = getFighterCenter(other);
         const dx = ox - cx;
         const dy = oy - cy;
@@ -1555,7 +1570,7 @@ function applyJetpackThrust(world: WorldState, f: FighterState): void {
   f.vy -= 2650 * FIXED_DT;
   f.vy = Math.max(f.vy, -620);
   emit(world, { kind: 'sfx', sfx: 'jetpack', gain: 0.45 });
-  if (world.tick % 3 === 0) {
+  if (world.tick % 3 === 0 && world.sparks.length < 220) {
     world.sparks.push({
       x: cx + (Math.random() - 0.5) * 10,
       y: f.y + f.h + 2,
@@ -1570,6 +1585,7 @@ function applyJetpackThrust(world: WorldState, f: FighterState): void {
   }
   for (const other of world.fighters) {
     if (other.id === f.id || !other.alive) continue;
+    if (f.team !== 'FFA' && other.team === f.team) continue;
     const [ox, oy] = getFighterCenter(other);
     if (Math.abs(ox - cx) < 34 && oy > f.y + f.h - 4 && oy < f.y + f.h + 100) {
       applyDamage(world, other, f.id, 14 * FIXED_DT * 3, (ox - cx) * 3, 180 * FIXED_DT * 3, {
@@ -1634,6 +1650,7 @@ function shootGrapple(world: WorldState, f: FighterState, ax: number, ay: number
   let bestDist = maxDist;
   for (const other of world.fighters) {
     if (other.id === f.id || !other.alive) continue;
+    if (f.team !== 'FFA' && other.team === f.team) continue;
     const [ox, oy] = getFighterCenter(other);
     const d = Math.hypot(ox - cx, oy - cy);
     if (d > bestDist) continue;
@@ -2279,7 +2296,7 @@ function updateProjectiles(world: WorldState, dt: number): void {
       pr.vy += 210 * dt;
     } else if (pr.kind === 'meteor') {
       pr.vy += 600 * dt;
-      if (world.tick % 2 === 0) {
+      if (world.tick % 2 === 0 && world.sparks.length < 220) {
         world.sparks.push({
           x: pr.x + (Math.random() - 0.5) * 20,
           y: pr.y - 10,
@@ -2295,7 +2312,7 @@ function updateProjectiles(world: WorldState, dt: number): void {
     }
 
     // Smoke trail for rockets
-    if (pr.kind === 'rocket' && world.tick % 2 === 0) {
+    if (pr.kind === 'rocket' && world.tick % 2 === 0 && world.sparks.length < 220) {
       world.sparks.push({
         x: pr.x,
         y: pr.y,
@@ -2399,9 +2416,11 @@ function updateProjectiles(world: WorldState, dt: number): void {
     }
 
     // Fighter hit checks
+    const prOwner = pr.ownerId ? world.fighters.find((o) => o.id === pr.ownerId) : null;
     for (const f of world.fighters) {
       if (!f.alive) continue;
       if (f.id === pr.ownerId && (pr.kind !== 'boomerang' || pr.life > pr.maxLife - 0.5)) continue;
+      if (prOwner && prOwner.id !== f.id && prOwner.team !== 'FFA' && f.team === prOwner.team) continue;
       if (pr.kind === 'blackhole') continue;
       const [fx, fy] = getFighterCenter(f);
       if (Math.hypot(fx - pr.x, fy - pr.y) < pr.r + 17 * f.scale) {
@@ -2913,6 +2932,12 @@ export function buildInterpolatedWorld(
     base.arena = getArenaByIndex(snapB.ai);
     base.platforms = makePlatformsForArena(snapB.ai);
     base.lasers = makeLasersForArena(snapB.ai);
+    base.debris = [];
+    base.beams = [];
+    base.rings = [];
+    base.sparks = [];
+    base.callouts = [];
+    base.slashes = [];
   }
 
   base.mode = snapB.md;

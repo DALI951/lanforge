@@ -10,22 +10,26 @@ class SoundEngine {
     if (typeof window === 'undefined') return null;
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (!AudioCtx) return null;
-    if (!this.ctx) {
-      this.ctx = new AudioCtx();
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
-    }
-    if (!this.noiseBuffer && this.ctx) {
-      const len = Math.floor(this.ctx.sampleRate * 1.6);
-      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-      const data = buf.getChannelData(0);
-      for (let i = 0; i < len; i++) {
-        data[i] = Math.random() * 2 - 1;
+    try {
+      if (!this.ctx) {
+        this.ctx = new AudioCtx();
       }
-      this.noiseBuffer = buf;
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume().catch(() => {});
+      }
+      if (!this.noiseBuffer && this.ctx) {
+        const len = Math.floor(this.ctx.sampleRate * 1.6);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+        this.noiseBuffer = buf;
+      }
+      return this.ctx;
+    } catch {
+      return null;
     }
-    return this.ctx;
   }
 
   public unlock(): void {
@@ -34,7 +38,15 @@ class SoundEngine {
 
   public play(name: string, gainScale = 1): void {
     const ctx = this.ensureContext();
-    if (!ctx) return;
+    if (!ctx || ctx.state === 'closed') return;
+    try {
+      this.playInternal(ctx, name, gainScale);
+    } catch {
+      // Ignore WebAudio scheduling errors on restricted devices
+    }
+  }
+
+  private playInternal(ctx: AudioContext, name: string, gainScale: number): void {
     const now = ctx.currentTime;
     const g = Math.max(0.05, Math.min(1.5, gainScale));
 

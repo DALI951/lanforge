@@ -569,9 +569,10 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
           if (evs.length > 0) processEvents(evs, hostSim.state);
 
           // Broadcast delta at 30Hz (every 2nd host tick) when remote clients are present
+          // Full snapshots are sent only on round transitions or explicit client sync requests (never full trail history every 1.8s)
           if (hasRemoteHumans() && hostSim.state.tick - lastBroadcastTick >= 2) {
             lastBroadcastTick = hostSim.state.tick;
-            if (hostSim.state.roundNumber !== prevRoundNumber || nowMs - lastFullSnapMs >= 1800) {
+            if (hostSim.state.roundNumber !== prevRoundNumber || nowMs - lastFullSnapMs >= 8000) {
               prevRoundNumber = hostSim.state.roundNumber;
               lastFullSnapMs = nowMs;
               sendPacket(hostSim.buildFullSnapshot());

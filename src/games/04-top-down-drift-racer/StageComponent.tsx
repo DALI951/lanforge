@@ -580,6 +580,9 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
               const alpha = Math.min(1, u);
               hydrated.x = c0.x + (c1.x - c0.x) * alpha;
               hydrated.y = c0.y + (c1.y - c0.y) * alpha;
+              hydrated.vx = c0.vx + (c1.vx - c0.vx) * alpha;
+              hydrated.vy = c0.vy + (c1.vy - c0.vy) * alpha;
+              hydrated.totalSpeed = Math.hypot(hydrated.vx, hydrated.vy);
               hydrated.angle = lerpAngle(c0.a, c1.a, alpha);
               hydrated.slipAngle = lerpAngle(c0.sl, c1.sl, alpha);
               hydrated.steerVisual = c0.sv + (c1.sv - c0.sv) * alpha;
@@ -622,7 +625,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       if (cv && renderCars.length > 0) {
         const rect = cv.getBoundingClientRect();
         if (rect.width > 10 && rect.height > 10) {
-          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
           const tw = Math.round(rect.width * dpr);
           const th = Math.round(rect.height * dpr);
           if (cv.width !== tw || cv.height !== th) {
@@ -666,8 +669,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         airborne: Boolean(me && me.airHeight > 0.06)
       });
 
-      // Throttled HUD React sync (~15Hz)
-      if (now - lastHudSync >= 66) {
+      // Throttled HUD React sync (~12.5Hz)
+      if (now - lastHudSync >= 80) {
         lastHudSync = now;
         const activeBanner =
           bannerRef.current && bannerRef.current.until > now ? bannerRef.current : null;

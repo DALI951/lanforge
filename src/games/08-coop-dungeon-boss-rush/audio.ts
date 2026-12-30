@@ -16,12 +16,16 @@ class DungeonAudio {
 
   unlock(): void {
     if (this.muted) return;
-    if (!this.ctx && typeof window !== 'undefined') {
-      const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      if (AC) this.ctx = new AC();
-    }
-    if (this.ctx && this.ctx.state === 'suspended') {
-      this.ctx.resume().catch(() => {});
+    try {
+      if (!this.ctx && typeof window !== 'undefined') {
+        const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AC) this.ctx = new AC();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+    } catch {
+      // Audio unavailable in restricted environment
     }
   }
 
@@ -45,6 +49,7 @@ class DungeonAudio {
     const ctx = this.ctx;
     if (!ctx || ctx.state !== 'running') return;
 
+    try {
     const t = ctx.currentTime;
     const v = Math.max(0.02, Math.min(1, volume)) * 0.16;
 
@@ -136,6 +141,9 @@ class DungeonAudio {
         this.chord(ctx, t, [196.0, 233.08, 293.66], 0.65, v * 0.6, 'sawtooth');
         this.chord(ctx, t + 0.35, [146.83, 174.61, 220.0], 0.95, v * 0.65, 'sine');
         break;
+    }
+    } catch {
+      // Safe audio playback fallback
     }
   }
 

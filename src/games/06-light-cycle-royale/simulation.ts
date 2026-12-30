@@ -267,9 +267,18 @@ export class LightCycleSimulation {
 
     this.botThinkTimers = s.cycles.map((_, i) => (i % 3) * 0.015);
     this.sentVertexCursor = s.cycles.map(() => 0);
+    // Seed seq baselines from latest known inputs so stale turns/jumps from the prior round never fire on round start
     this.lastAppliedDirSeq.clear();
     this.lastAppliedJumpSeq.clear();
+    for (const c of s.cycles) {
+      const existing = this.inputs.get(c.id);
+      if (existing) {
+        this.lastAppliedDirSeq.set(c.id, existing.dirSeq);
+        this.lastAppliedJumpSeq.set(c.id, existing.jumpSeq);
+      }
+    }
     this.orbsDirty = true;
+    this.pendingDeltaEvents = [];
     this.snapSeq++;
 
     if (s.settings.mode === 'Endless Tail') {
@@ -435,6 +444,7 @@ export class LightCycleSimulation {
     }
 
     // 2. Advance kinematics, slipstream, energy, and swept collisions
+    const prevCyclePos = s.cycles.map((c) => ({ x: c.x, y: c.y }));
     for (let i = 0; i < s.cycles.length; i++) {
       const c = s.cycles[i];
       if (!c.alive) continue;
@@ -598,16 +608,24 @@ export class LightCycleSimulation {
       }
     }
 
-    // 3. Head-on bike-to-bike collisions
+    // 3. Head-on bike-to-bike collisions (swept midpoint + endpoint check to prevent high-speed tunneling)
     const alreadyDying = new Set(toDie.map((d) => d.cycle.idx));
     for (let i = 0; i < s.cycles.length; i++) {
       const a = s.cycles[i];
       if (!a.alive || a.jumpTimer > 0 || alreadyDying.has(a.idx)) continue;
+      const pa = prevCyclePos[i];
+      const midAx = (pa.x + a.x) * 0.5;
+      const midAy = (pa.y + a.y) * 0.5;
       for (let j = i + 1; j < s.cycles.length; j++) {
         const b = s.cycles[j];
         if (!b.alive || b.jumpTimer > 0 || alreadyDying.has(b.idx)) continue;
         if (s.settings.mode === 'Team Ribbons' && a.team === b.team) continue;
-        if (Math.hypot(a.x - b.x, a.y - b.y) < 0.72) {
+        const pb = prevCyclePos[j];
+        const midBx = (pb.x + b.x) * 0.5;
+        const midBy = (pb.y + b.y) * 0.5;
+        const endDist = Math.hypot(a.x - b.x, a.y - b.y);
+        const midDist = Math.hypot(midAx - midBx, midAy - midBy);
+        if (endDist < 0.72 || midDist < 0.65) {
           alreadyDying.add(a.idx);
           alreadyDying.add(b.idx);
           toDie.push({ cycle: a, killerIdx: b.idx, reason: 'head-on' });
@@ -879,7 +897,6 @@ export class LightCycleSimulation {
     });
 
     this.orbsDirty = false;
-    this.pendingDeltaEvents = [];
 
     return {
       dir: 'h2c',

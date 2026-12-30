@@ -484,7 +484,8 @@ export class DriftSimulation {
           car.lap = s.config.laps;
           car.finished = true;
           car.finishTimeMs = s.raceTimeMs;
-          this.onEvent({ t: 'ev', k: 'finish', cid: car.id, txt: car.name, val: car.position });
+          this.updateStandings();
+          this.onEvent({ t: 'ev', k: 'finish', cid: car.id, txt: car.name, val: car.position, x: car.x, y: car.y });
 
           // Save personal-best ghost in Time Trial mode!
           if (s.config.mode === 'Pure Drift Time Trial' && car.id === selfId && car.bestLapMs !== null) {

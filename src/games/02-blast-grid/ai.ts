@@ -578,8 +578,8 @@ export class BlastAIController {
       }
     };
 
-    const canSafelyBombHere = (): boolean => {
-      if (bot.bombsActive >= bot.bombsMax || bombMask[curIdx]) return false;
+    const findSafeBombEscape = (): { tx: number; ty: number } | null => {
+      if (bot.bombsActive >= bot.bombsMax || bombMask[curIdx]) return null;
       const virtualDanger = this.buildDangerMap(width, height, tiles, bombs, flames, falling, {
         tx,
         ty,
@@ -589,7 +589,7 @@ export class BlastAIController {
       const virtualBombs = bombMask.slice();
       virtualBombs[curIdx] = 1;
       const esc = this.findSafeEscapeStep(tx, ty, width, height, tiles, virtualBombs, virtualDanger, speed, true);
-      return esc.firstStep !== null && esc.safeDist <= Math.floor(speed * 1.9);
+      return esc.firstStep !== null && esc.safeDist <= Math.floor(speed * 1.9) ? esc.firstStep : null;
     };
 
     // Grab safe nearby power-up first!
@@ -601,22 +601,14 @@ export class BlastAIController {
     // If standing at an enemy bombing spot and escape exists -> DROP BOMB!
     const atEnemySpot = enemySpots.some((s) => s.idx === curIdx);
     const atCrateSpot = crateSpots.some((s) => s.idx === curIdx);
-    if ((atEnemySpot || atCrateSpot) && canSafelyBombHere()) {
-      mem.wantDrop = true;
-      // Immediately step toward our safe escape tile!
-      const virtualDanger = this.buildDangerMap(width, height, tiles, bombs, flames, falling, {
-        tx,
-        ty,
-        range: effectiveRange,
-        fuse: 2.55
-      });
-      const virtualBombs = bombMask.slice();
-      virtualBombs[curIdx] = 1;
-      const esc = this.findSafeEscapeStep(tx, ty, width, height, tiles, virtualBombs, virtualDanger, speed, true);
-      if (esc.firstStep) {
-        this.moveTowardTile(bot, mem, esc.firstStep.tx, esc.firstStep.ty);
+    if (atEnemySpot || atCrateSpot) {
+      const escapeStep = findSafeBombEscape();
+      if (escapeStep) {
+        mem.wantDrop = true;
+        // Immediately step toward our safe escape tile!
+        this.moveTowardTile(bot, mem, escapeStep.tx, escapeStep.ty);
+        return;
       }
-      return;
     }
 
     // Otherwise navigate to best crate or enemy spot

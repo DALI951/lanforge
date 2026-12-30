@@ -245,8 +245,11 @@ export function trimRibbonToLength(cycle: CycleState, maxTail: number): void {
   }
 }
 
+let cachedOccGrid = new Uint8Array(0);
+
 /**
  * Builds a fast integer occupancy grid for AI flood-fill / Voronoi lookahead.
+ * Reuses a module-level typed array to avoid per-think GC churn.
  * Value: 0 = free, 1 = solid obstacle (wall or active ribbon).
  */
 export function buildOccupancyGrid(
@@ -258,7 +261,13 @@ export function buildOccupancyGrid(
 ): Uint8Array {
   const w = arenaW + 1;
   const h = arenaH + 1;
-  const grid = new Uint8Array(w * h);
+  const needed = w * h;
+  if (cachedOccGrid.length < needed) {
+    cachedOccGrid = new Uint8Array(needed);
+  } else {
+    cachedOccGrid.fill(0, 0, needed);
+  }
+  const grid = cachedOccGrid;
 
   // Outer arena walls
   for (let x = 0; x <= arenaW; x++) {

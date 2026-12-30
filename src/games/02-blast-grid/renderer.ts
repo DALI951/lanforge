@@ -192,7 +192,10 @@ export class BlastGridRenderer {
     kind: Particle['kind'],
     speed: number
   ): void {
-    for (let i = 0; i < count; i++) {
+    const MAX_PARTICLES = 240;
+    const room = Math.max(0, MAX_PARTICLES - this.particles.length);
+    const n = Math.min(count, room);
+    for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const spd = speed * (0.35 + Math.random() * 0.85);
       const maxLife = kind === 'smoke' ? 0.52 + Math.random() * 0.3 : 0.26 + Math.random() * 0.32;
@@ -218,6 +221,7 @@ export class BlastGridRenderer {
   }
 
   private spawnRing(x: number, y: number, color: string, size: number): void {
+    if (this.particles.length >= 240) this.particles.shift();
     this.particles.push({
       x,
       y,
@@ -234,6 +238,7 @@ export class BlastGridRenderer {
   }
 
   private spawnText(x: number, y: number, text: string, color: string, scale = 1): void {
+    if (this.texts.length >= 16) this.texts.shift();
     this.texts.push({
       x,
       y,
@@ -266,7 +271,7 @@ export class BlastGridRenderer {
       if (this.wickSparkAccum >= 0.05) {
         this.wickSparkAccum = 0;
         for (const b of state.bombs) {
-          if (b.flying || b.remote) continue;
+          if (b.flying || b.remote || this.particles.length >= 240) continue;
           this.particles.push({
             x: b.x + 0.24,
             y: b.y - 0.38,
@@ -537,13 +542,17 @@ export class BlastGridRenderer {
     suddenDeathActive: boolean
   ): void {
     ctx.save();
-    ctx.shadowColor = suddenDeathActive ? 'rgba(244, 63, 94, 0.38)' : 'rgba(0, 0, 0, 0.78)';
-    ctx.shadowBlur = 34;
-    ctx.shadowOffsetY = 12;
-    ctx.fillStyle = '#0D1322';
-    this.roundRect(ctx, -6, -6, gridW + 12, gridH + 12, Math.max(9, tile * 0.25));
+    // Layered alpha drop shadow & glow (avoids expensive per-frame shadowBlur)
+    const r = Math.max(9, tile * 0.25);
+    ctx.fillStyle = suddenDeathActive ? 'rgba(244, 63, 94, 0.16)' : 'rgba(0, 0, 0, 0.34)';
+    this.roundRect(ctx, -14, -8, gridW + 28, gridH + 26, r + 6);
     ctx.fill();
-    ctx.shadowColor = 'transparent';
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    this.roundRect(ctx, -9, -4, gridW + 18, gridH + 18, r + 3);
+    ctx.fill();
+    ctx.fillStyle = '#0D1322';
+    this.roundRect(ctx, -6, -6, gridW + 12, gridH + 12, r);
+    ctx.fill();
 
     const rimColor = suddenDeathActive
       ? `rgba(244, 63, 94, ${0.58 + 0.34 * Math.sin(this.time * 7)})`
@@ -633,14 +642,13 @@ export class BlastGridRenderer {
           ctx.fill();
         }
 
-        // Cast 2.5D ambient occlusion shadow from any block directly above
+        // Cast 2.5D ambient occlusion shadow from any block directly above (zero gradient allocs!)
         if (tiles[y * width + x] === 0 && y > 0 && tiles[(y - 1) * width + x] !== 0) {
-          const sh = Math.max(5, tile * 0.25);
-          const ao = ctx.createLinearGradient(px, py, px, py + sh);
-          ao.addColorStop(0, 'rgba(3, 5, 11, 0.62)');
-          ao.addColorStop(1, 'rgba(3, 5, 11, 0)');
-          ctx.fillStyle = ao;
-          ctx.fillRect(px, py, tile, sh);
+          const sh = Math.max(5, tile * 0.24);
+          ctx.fillStyle = 'rgba(3, 5, 11, 0.44)';
+          ctx.fillRect(px, py, tile, sh * 0.5);
+          ctx.fillStyle = 'rgba(3, 5, 11, 0.2)';
+          ctx.fillRect(px, py + sh * 0.5, tile, sh * 0.5);
         }
       }
     }
@@ -1601,26 +1609,29 @@ export class BlastGridRenderer {
   }
 
   private drawParticles(ctx: CanvasRenderingContext2D, tile: number): void {
+    ctx.save();
     for (const p of this.particles) {
       const ratio = Math.max(0, p.life / Math.max(0.01, p.maxLife));
       const px = p.x * tile;
       const py = p.y * tile;
 
-      ctx.save();
       if (p.kind === 'ring') {
         const rad = tile * p.size * (0.25 + (1 - ratio) * 0.85);
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = this.hexWithAlpha(p.color, ratio * 0.88);
         ctx.lineWidth = Math.max(1.6, tile * 0.1 * ratio);
         ctx.beginPath();
         ctx.arc(px, py, rad, 0, Math.PI * 2);
         ctx.stroke();
       } else if (p.kind === 'debris') {
+        ctx.save();
         ctx.translate(px, py);
         ctx.rotate(p.rot);
         ctx.globalAlpha = ratio;
         ctx.fillStyle = p.color;
         const s = p.size * tile;
         ctx.fillRect(-s / 2, -s / 2, s, s);
+        ctx.restore();
       } else {
         ctx.globalAlpha = ratio * (p.kind === 'smoke' ? 0.45 : 0.95);
         ctx.fillStyle = p.color;
@@ -1628,8 +1639,8 @@ export class BlastGridRenderer {
         ctx.arc(px, py, p.size * tile * (p.kind === 'smoke' ? 1.5 - ratio * 0.5 : ratio), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
+    ctx.restore();
   }
 
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, tile: number): void {

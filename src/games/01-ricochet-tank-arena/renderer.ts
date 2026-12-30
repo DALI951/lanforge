@@ -242,6 +242,7 @@ export class TankArenaRenderer {
             0.9
           );
         }
+        if (this.shockwaves.length > 28) this.shockwaves.shift();
         this.shockwaves.push({
           x: ev.x,
           y: ev.y,
@@ -290,6 +291,7 @@ export class TankArenaRenderer {
             );
           }
         }
+        if (this.shockwaves.length > 28) this.shockwaves.shift();
         this.shockwaves.push({
           x: ev.x,
           y: ev.y,
@@ -345,6 +347,7 @@ export class TankArenaRenderer {
         break;
       }
       case 'laser': {
+        if (this.lasers.length > 12) this.lasers.shift();
         this.lasers.push({
           id: this.nextFxId++,
           ownerId: ev.ownerId,
@@ -358,6 +361,7 @@ export class TankArenaRenderer {
         break;
       }
       case 'emp': {
+        if (this.empWaves.length > 8) this.empWaves.shift();
         this.empWaves.push({
           id: this.nextFxId++,
           x: ev.x,
@@ -489,7 +493,7 @@ export class TankArenaRenderer {
   }
 
   private ensureStaticMazeCache(maze: MazeData, scale: number): void {
-    const roundedScale = Math.max(0.5, Math.min(2.5, Math.round(scale * 4) / 4));
+    const roundedScale = Math.max(0.5, Math.min(1.75, Math.round(scale * 4) / 4));
     if (this.staticCanvas && this.cachedMazeId === maze.mazeId && this.cachedScale === roundedScale) {
       return;
     }
@@ -812,19 +816,28 @@ export class TankArenaRenderer {
       ctx.restore();
     }
 
-    // Pooled particle ring buffer
+    // Pooled particle ring buffer (batched by blend mode to avoid per-particle save/restore)
+    ctx.save();
     for (const p of this.particles) {
-      if (!p.active) continue;
+      if (!p.active || p.additive) continue;
       const a = Math.max(0, p.life / p.maxLife);
-      ctx.save();
-      if (p.additive) ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = a;
       ctx.fillStyle = p.color;
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
+    ctx.globalCompositeOperation = 'lighter';
+    for (const p of this.particles) {
+      if (!p.active || !p.additive) continue;
+      const a = Math.max(0, p.life / p.maxLife);
+      ctx.globalAlpha = a;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * a), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
 
     // Sudden-Death Electrified Red Zone Overlay
     if (zone.enabled && zone.active) {
