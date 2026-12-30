@@ -1,13 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import {
-  FileCode2,
-  FolderOpen,
-  PackagePlus,
-  Play,
-  Search,
-  Sparkles,
-  Trash2
-} from 'lucide-react';
+import { FolderOpen, PackagePlus, Play, Search, Trash2 } from 'lucide-react';
 import type { GameCategory, GameDefinition } from '@shared/types';
 import { GameArtCanvas } from '@/components/GameArtCanvas';
 
@@ -15,46 +7,36 @@ interface GameVaultViewProps {
   games: GameDefinition[];
   reducedMotion: boolean;
   onHostGame: (gameId: string) => void;
-  onOpenPrompt: (gameId: string) => void;
   onImportGamePack: () => Promise<void>;
-  onInstallStarterTemplate: () => Promise<void>;
   onRemoveExternal: (gameId: string) => Promise<void>;
   onOpenGamesFolder: () => void;
 }
 
-const FILTERS: { id: 'all' | 'installed' | GameCategory; label: string }[] = [
+const FILTERS: { id: 'all' | GameCategory; label: string }[] = [
   { id: 'all', label: 'All Games' },
-  { id: 'installed', label: 'Installed Modules' },
   { id: 'action', label: 'Action' },
   { id: 'racing', label: 'Racing & Arcade' },
   { id: 'coop', label: 'Co-op' },
   { id: 'party', label: 'Stealth & Party' },
   { id: 'strategy', label: 'Strategy' },
-  { id: 'custom', label: 'Custom Packs' }
+  { id: 'custom', label: 'Added Games' }
 ];
 
 export const GameVaultView: React.FC<GameVaultViewProps> = ({
   games,
   reducedMotion,
   onHostGame,
-  onOpenPrompt,
   onImportGamePack,
-  onInstallStarterTemplate,
   onRemoveExternal,
   onOpenGamesFolder
 }) => {
-  const [filter, setFilter] = useState<'all' | 'installed' | GameCategory>('all');
+  const [filter, setFilter] = useState<'all' | GameCategory>('all');
   const [query, setQuery] = useState('');
-
-  const installedCount = games.filter((g) => g.moduleStatus !== 'slot').length;
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return games.filter((g) => {
-      const catMatch =
-        filter === 'all' ||
-        (filter === 'installed' ? g.moduleStatus !== 'slot' : g.category === filter);
-      if (!catMatch) return false;
+      if (filter !== 'all' && g.category !== filter) return false;
       if (!q) return true;
       return (
         g.title.toLowerCase().includes(q) ||
@@ -69,23 +51,19 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
     <div className="stage-inner">
       <div className="section-header">
         <div>
-          <div className="kicker">MODULAR CARTRIDGE CATALOG</div>
-          <h1 className="h1">Game Vault ({games.length})</h1>
+          <div className="kicker">GAME LIBRARY</div>
+          <h1 className="h1">Games ({games.length})</h1>
           <p className="muted" style={{ margin: '6px 0 0' }}>
-            12 core LAN Party Hub slots ready for implementation, plus drop-in support for brand-new external game packs (<code style={{ color: '#7DD3FC' }}>.zip</code>).
+            12 built-in LAN multiplayer games ready for 1–10 players, plus support for adding new game packs anytime.
           </p>
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <button type="button" className="btn btn-primary" onClick={onImportGamePack}>
             <PackagePlus size={15} />
-            Import Game Pack (.zip)
+            Add Game (.zip)
           </button>
-          <button type="button" className="btn btn-ghost" onClick={onInstallStarterTemplate}>
-            <Sparkles size={15} />
-            Add SDK Test Cartridge
-          </button>
-          <button type="button" className="btn btn-ghost" onClick={onOpenGamesFolder} title="Open external games directory">
+          <button type="button" className="btn btn-ghost" onClick={onOpenGamesFolder} title="Open added games folder">
             <FolderOpen size={15} />
             Games Folder
           </button>
@@ -113,12 +91,11 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
               onClick={() => setFilter(f.id)}
             >
               <span>{f.label}</span>
-              {f.id === 'installed' && <span className="tabular" style={{ opacity: 0.75 }}>{installedCount}</span>}
             </button>
           ))}
         </div>
 
-        <div style={{ position: 'relative', width: 250 }}>
+        <div style={{ position: 'relative', width: 240 }}>
           <Search
             size={14}
             color="#8898B6"
@@ -137,14 +114,14 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
       {/* Cards Grid */}
       {filtered.length === 0 ? (
         <div className="panel" style={{ textAlign: 'center', padding: '40px 24px' }}>
-          <h3 className="h2" style={{ marginBottom: 6 }}>No matching game modules yet</h3>
-          <p className="muted" style={{ margin: '0 auto 16px', maxWidth: '48ch' }}>
-            Import a custom <code style={{ color: '#7DD3FC' }}>.zip</code> cartridge or install our built-in SDK Echo Sandbox cartridge to test drop-in multiplayer games immediately.
+          <h3 className="h2" style={{ marginBottom: 6 }}>No games match this filter</h3>
+          <p className="muted" style={{ margin: '0 auto 16px', maxWidth: '46ch' }}>
+            You can import any new <code style={{ color: '#7DD3FC' }}>.zip</code> game pack or return to all {games.length} playable games.
           </p>
-          <div style={{ display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" onClick={onInstallStarterTemplate}>
-              <Sparkles size={14} />
-              Install SDK Test Cartridge
+          <div style={{ display: 'flex', justifyContent: 'center', gap: 10 }}>
+            <button type="button" className="btn btn-primary" onClick={onImportGamePack}>
+              <PackagePlus size={14} />
+              Add Game (.zip)
             </button>
             <button
               type="button"
@@ -160,9 +137,7 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
         </div>
       ) : (
         <div className="games-grid">
-        {filtered.map((game) => {
-          const isInstalled = game.moduleStatus !== 'slot';
-          return (
+          {filtered.map((game) => (
             <article
               key={game.id}
               className="game-card"
@@ -176,9 +151,7 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
                   paused={reducedMotion}
                 />
                 <div className="host-card-art-badges">
-                  <span className={`status-tag ${isInstalled ? 'installed' : 'slot'}`}>
-                    {isInstalled ? '● INSTALLED MODULE' : '◇ MODULE SLOT READY'}
-                  </span>
+                  <span className="status-tag installed">● PLAYABLE</span>
                   <span className="status-tag slot tabular">
                     {game.minPlayers}–{game.maxPlayers}P
                   </span>
@@ -236,20 +209,8 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
                     onClick={() => onHostGame(game.id)}
                   >
                     <Play size={14} />
-                    Host Room
+                    Host &amp; Play
                   </button>
-
-                  {game.promptFile && (
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => onOpenPrompt(game.id)}
-                      title="View & Copy AI Build Prompt for this game"
-                    >
-                      <FileCode2 size={14} />
-                      Prompt
-                    </button>
-                  )}
 
                   {game.moduleStatus === 'external' && (
                     <button
@@ -257,7 +218,7 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
                       className="btn btn-danger"
                       style={{ paddingInline: 10 }}
                       onClick={() => onRemoveExternal(game.id)}
-                      title="Remove external game cartridge"
+                      title="Remove added game"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -265,8 +226,7 @@ export const GameVaultView: React.FC<GameVaultViewProps> = ({
                 </div>
               </div>
             </article>
-          );
-        })}
+          ))}
         </div>
       )}
     </div>

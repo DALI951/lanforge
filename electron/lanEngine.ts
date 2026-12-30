@@ -38,6 +38,7 @@ interface DiscoveryPacket {
   depsHash: string;
   updatePort: number;
   shareUpdates: boolean;
+  hasStandaloneExe: boolean;
   installedGameIds: string[];
   hostedRoom: {
     roomId: string;
@@ -80,6 +81,7 @@ export interface LanEngineOptions {
   getProfile: () => UserProfile;
   getGames: () => GameDefinition[];
   getUpdatePort: () => number;
+  hasStandaloneExe?: () => boolean;
   onPeersUpdated: (peers: LanPeerInfo[]) => void;
   onRoomUpdated: (room: ActiveRoomState | null) => void;
   onGamePacket: (packet: { fromId: string; fromName: string; payload: unknown }) => void;
@@ -157,7 +159,7 @@ export class LanEngine {
           depsHash: packet.depsHash,
           updatePort: packet.updatePort,
           shareUpdates: Boolean(packet.shareUpdates),
-          hasSetupExe: false,
+          hasStandaloneExe: Boolean(packet.hasStandaloneExe),
           installedGameIds: Array.isArray(packet.installedGameIds) ? packet.installedGameIds : [],
           hostedRoom,
           lastSeen: now,
@@ -238,6 +240,7 @@ export class LanEngine {
       depsHash: this.opts.depsHash,
       updatePort: this.opts.getUpdatePort(),
       shareUpdates: profile.shareUpdatesOnLan,
+      hasStandaloneExe: Boolean(this.opts.hasStandaloneExe?.()),
       installedGameIds,
       hostedRoom
     };

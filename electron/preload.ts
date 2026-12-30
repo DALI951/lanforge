@@ -24,10 +24,8 @@ export interface LanForgeApi {
   games: {
     list: () => Promise<GameDefinition[]>;
     importPack: () => Promise<{ ok: boolean; game?: GameDefinition; games?: GameDefinition[]; error?: string }>;
-    installStarterTemplate: () => Promise<{ ok: boolean; game?: GameDefinition; games?: GameDefinition[]; error?: string }>;
     removeExternal: (gameId: string) => Promise<GameDefinition[]>;
     openGamesFolder: () => Promise<void>;
-    getPrompt: (promptFile: string) => Promise<string>;
     getCartridgeUrl: (gameId: string) => Promise<string | null>;
   };
   lan: {
@@ -62,7 +60,6 @@ export interface LanForgeApi {
   };
   updates: {
     getDiagnostics: () => Promise<RuntimeDiagnostics>;
-    checkGitHub: () => Promise<UpdateCheckResult>;
     checkPeer: (peerIp: string, peerPort: number, peerName: string) => Promise<UpdateCheckResult>;
     applyUpdate: (target: UpdateCheckResult) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
     cancelUpdate: () => Promise<boolean>;
@@ -85,10 +82,8 @@ const api: LanForgeApi = {
   games: {
     list: () => ipcRenderer.invoke('games:list'),
     importPack: () => ipcRenderer.invoke('games:import-pack'),
-    installStarterTemplate: () => ipcRenderer.invoke('games:install-starter'),
     removeExternal: (gameId) => ipcRenderer.invoke('games:remove-external', gameId),
     openGamesFolder: () => ipcRenderer.invoke('games:open-folder'),
-    getPrompt: (promptFile) => ipcRenderer.invoke('games:get-prompt', promptFile),
     getCartridgeUrl: (gameId) => ipcRenderer.invoke('games:get-cartridge-url', gameId)
   },
   lan: {
@@ -125,7 +120,6 @@ const api: LanForgeApi = {
   },
   updates: {
     getDiagnostics: () => ipcRenderer.invoke('updates:diagnostics'),
-    checkGitHub: () => ipcRenderer.invoke('updates:check-github'),
     checkPeer: (peerIp, peerPort, peerName) =>
       ipcRenderer.invoke('updates:check-peer', peerIp, peerPort, peerName),
     applyUpdate: (target) => ipcRenderer.invoke('updates:apply', target),

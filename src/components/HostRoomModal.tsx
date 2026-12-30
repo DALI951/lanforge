@@ -122,7 +122,7 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
           </label>
 
           <label className="field">
-            <span className="field-label">Choose Game (12 Core + Installed Packs)</span>
+            <span className="field-label">Choose Game</span>
             <select
               className="select"
               value={gameId}
@@ -135,7 +135,7 @@ export const HostRoomModal: React.FC<HostRoomModalProps> = ({
             >
               {games.map((g) => (
                 <option key={g.id} value={g.id}>
-                  [{g.code}] {g.title} {g.moduleStatus === 'external' ? '★ INSTALLED' : '(Module Slot)'}
+                  [{g.code}] {g.title}
                 </option>
               ))}
             </select>

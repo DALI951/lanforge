@@ -3,7 +3,6 @@ import {
   Bot,
   Check,
   Crown,
-  FileCode2,
   LogOut,
   Play,
   Send,
@@ -34,7 +33,6 @@ interface ActiveLobbyViewProps {
   onToggleReady: () => Promise<void>;
   onSetTeam: (team: 'A' | 'B' | 'FFA') => Promise<void>;
   onSendChat: (text: string) => Promise<void>;
-  onOpenPrompt: (gameId: string) => void;
 }
 
 export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
@@ -48,8 +46,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   onHostSetStatus,
   onToggleReady,
   onSetTeam,
-  onSendChat,
-  onOpenPrompt
+  onSendChat
 }) => {
   const [chatText, setChatText] = useState('');
   const [cartridgeUrl, setCartridgeUrl] = useState<string | null>(null);
@@ -175,24 +172,18 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
         ) : (
           <div className="panel" style={{ display: 'grid', gridTemplateColumns: '1.15fr 1fr', gap: 24, alignItems: 'center' }}>
             <div>
-              <div className="kicker" style={{ color: game.accent }}>MODULE SLOT STAGING READY</div>
+              <div className="kicker" style={{ color: game.accent }}>GAME STAGE</div>
               <h2 className="h1" style={{ fontSize: '1.7rem', marginBottom: 10 }}>
-                {game.title} Engine Not Installed Yet
+                {game.title}
               </h2>
               <p className="muted" style={{ margin: '0 0 16px' }}>
-                Your multi-player Wi-Fi lobby, player roster, sync heartbeat, and host settings are live! Drop the built game module into this slot (or install a <code style={{ color: '#7DD3FC' }}>.zip</code> cartridge) and clicking Start Match will launch directly into gameplay.
+                Could not load this game module. Return to lobby to choose another game or re-import the pack.
               </p>
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 18 }}>
-                {game.promptFile && (
-                  <button type="button" className="btn btn-primary" onClick={() => onOpenPrompt(game.id)}>
-                    <FileCode2 size={15} />
-                    Open &amp; Copy Build Prompt
-                  </button>
-                )}
                 {room.isHost && (
                   <button type="button" className="btn btn-ghost" onClick={() => onHostSetStatus('lobby')}>
-                    Back to Pre-Game Lobby
+                    Back to Lobby
                   </button>
                 )}
               </div>

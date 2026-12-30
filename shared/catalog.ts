@@ -8,7 +8,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'action',
     categoryLabel: 'Action & Arena',
     slogan: 'EVERY WALL IS A WEAPON.',
-    edition: '2D TACTICAL ARENA',
+    edition: 'PLAYABLE • 1–10P',
     pace: '2–5 MIN ROUNDS',
     accent: '#38BDF8',
     accent2: '#F59E0B',
@@ -25,10 +25,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'bounces', label: 'Max Shell Bounces', type: 'number', min: 1, max: 6, defaultValue: 3 },
       { key: 'suddenDeath', label: 'Shrinking Arena', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '01-ricochet-tank-arena.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'tanks'
   },
   {
@@ -38,7 +37,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'action',
     categoryLabel: 'Action & Arena',
     slogan: 'TRAP RIVALS. KICK BOMBS. SURVIVE THE COLLAPSE.',
-    edition: 'ARCADE BLAST ARENA',
+    edition: 'PLAYABLE • 1–10P',
     pace: '2–4 MIN ROUNDS',
     accent: '#FB923C',
     accent2: '#F43F5E',
@@ -55,10 +54,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'powerupRate', label: 'Power-Up Density', type: 'select', options: ['Low', 'Standard', 'Overdrive'], defaultValue: 'Standard' },
       { key: 'revengeCarts', label: 'Ghost Bomb Revenge', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '02-blast-grid.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'bomberman'
   },
   {
@@ -68,7 +66,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'action',
     categoryLabel: 'Action & Arena',
     slogan: 'ABSURD WEAPONS. PURE RING-OUT CHAOS.',
-    edition: 'SIDE-VIEW BRAWLER',
+    edition: 'PLAYABLE • 1–10P',
     pace: '1–3 MIN ROUNDS',
     accent: '#FACC15',
     accent2: '#EC4899',
@@ -85,10 +83,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'gravity', label: 'Gravity Preset', type: 'select', options: ['Moon', 'Standard', 'Heavy'], defaultValue: 'Standard' },
       { key: 'destructible', label: 'Collapsing Platforms', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '03-physics-platform-brawler.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'brawler'
   },
   {
@@ -98,7 +95,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'racing',
     categoryLabel: 'Racing & Arcade',
     slogan: 'SIDEWAYS THROUGH EVERY HAIRPIN.',
-    edition: 'MICRO DRIFT RACER',
+    edition: 'PLAYABLE • 1–10P',
     pace: '3–6 MIN CUPS',
     accent: '#F43F5E',
     accent2: '#38BDF8',
@@ -115,10 +112,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'trackPack', label: 'Circuit Series', type: 'select', options: ['Cyber City', 'Tabletop Desk', 'Desert Canyon', 'Random Mix'], defaultValue: 'Cyber City' },
       { key: 'weapons', label: 'Track Gadgets (Oil/EMP)', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '04-top-down-drift-racer.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'racer'
   },
   {
@@ -128,7 +124,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'racing',
     categoryLabel: 'Racing & Arcade',
     slogan: 'BOOST. CURVE. SHATTER THE GOAL.',
-    edition: 'PHYSICS ARENA SPORT',
+    edition: 'PLAYABLE • 1–10P',
     pace: '3–5 MIN MATCHES',
     accent: '#22D3EE',
     accent2: '#A855F7',
@@ -145,10 +141,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'ballSize', label: 'Ball Scale', type: 'select', options: ['Small', 'Standard', 'Giant'], defaultValue: 'Standard' },
       { key: 'infiniteBoost', label: 'Unlimited Turbo', type: 'toggle', defaultValue: false }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '05-neon-bumper-soccer.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'soccer'
   },
   {
@@ -158,7 +153,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'racing',
     categoryLabel: 'Racing & Arcade',
     slogan: 'CUT THEIR LINE. OWN THE GRID.',
-    edition: 'SYNTH TRAIL ROYALE',
+    edition: 'PLAYABLE • 1–10P',
     pace: '1–3 MIN ROUNDS',
     accent: '#A78BFA',
     accent2: '#22D3EE',
@@ -175,10 +170,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'speedTier', label: 'Cycle Speed', type: 'select', options: ['Normal', 'Turbo', 'Ludicrous'], defaultValue: 'Normal' },
       { key: 'phaseJumps', label: 'Phase-Jump Charges', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '06-light-cycle-royale.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'tron'
   },
   {
@@ -188,7 +182,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'coop',
     categoryLabel: 'Co-op Adventure',
     slogan: 'FOUR CLASSES. COLOSSAL BOSSES. INFINITE SYNERGY.',
-    edition: 'ACTION ROGUELIKE RAID',
+    edition: 'PLAYABLE • 1–10P',
     pace: '12–25 MIN RAIDS',
     accent: '#FB7185',
     accent2: '#FBBF24',
@@ -205,10 +199,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'revives', label: 'Shared Revives', type: 'number', min: 0, max: 10, defaultValue: 3 },
       { key: 'friendlyFire', label: 'Friendly Fire', type: 'toggle', defaultValue: false }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '08-coop-dungeon-boss-rush.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'dungeon'
   },
   {
@@ -218,7 +211,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'party',
     categoryLabel: 'Stealth & Party',
     slogan: 'BECOME THE LAMP. TAUNT THE SEEKER.',
-    edition: 'STEALTH HIDE & SEEK',
+    edition: 'PLAYABLE • 1–10P',
     pace: '3–5 MIN ROUNDS',
     accent: '#34D399',
     accent2: '#FBBF24',
@@ -235,10 +228,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'mapName', label: 'Venue Map', type: 'select', options: ['Midnight Office', 'Retro Arcade', 'Cargo Warehouse'], defaultValue: 'Midnight Office' },
       { key: 'autoTaunt', label: 'Periodic Auto-Whistle', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '10-prop-hunt-office-hide-and-seek.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'prophunt'
   },
   {
@@ -248,7 +240,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'party',
     categoryLabel: 'Stealth & Party',
     slogan: 'NO TURNS. NO WAITING. COLLIDE EVERYTHING.',
-    edition: 'COLLISION MINI-GOLF',
+    edition: 'PLAYABLE • 1–10P',
     pace: '5–9 MIN COURSES',
     accent: '#2DD4BF',
     accent2: '#F472B6',
@@ -265,10 +257,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'collisions', label: 'Ball Collisions', type: 'toggle', defaultValue: true },
       { key: 'powerups', label: 'Sabotage Power-Ups', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '12-simultaneous-chaos-mini-golf.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'golf'
   },
   {
@@ -278,7 +269,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'strategy',
     categoryLabel: 'Strategy & Competitive',
     slogan: 'READ THE WIND. CARVE THE MOUNTAIN.',
-    edition: 'DESTRUCTIBLE ARTILLERY',
+    edition: 'PLAYABLE • 1–10P',
     pace: '6–12 MIN BATTLES',
     accent: '#FB923C',
     accent2: '#FACC15',
@@ -295,10 +286,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'terrain', label: 'Landscape', type: 'select', options: ['Canyon Ridge', 'Twin Islands', 'Cavern Arches'], defaultValue: 'Canyon Ridge' },
       { key: 'windShifts', label: 'Dynamic Wind Shifts', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '13-artillery-war.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'artillery'
   },
   {
@@ -308,7 +298,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'strategy',
     categoryLabel: 'Strategy & Competitive',
     slogan: 'ONE CLICK TO LAUNCH. FIVE MINUTES TO CONQUER.',
-    edition: 'FAST REAL-TIME STRATEGY',
+    edition: 'PLAYABLE • 1–10P',
     pace: '4–7 MIN WARS',
     accent: '#818CF8',
     accent2: '#34D399',
@@ -325,10 +315,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'fogOfWar', label: 'Fog of War', type: 'toggle', defaultValue: false },
       { key: 'productionRate', label: 'Fleet Growth Multiplier', type: 'number', min: 1, max: 3, defaultValue: 1 }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '14-swarm-conquest-rts.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'rts'
   },
   {
@@ -338,7 +327,7 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
     category: 'strategy',
     categoryLabel: 'Strategy & Competitive',
     slogan: 'DRAW FAST. BUZZ FIRST. STEAL THE CROWN.',
-    edition: 'LIVE PARTY SHOWDOWN',
+    edition: 'PLAYABLE • 1–10P',
     pace: '6–10 MIN SHOWS',
     accent: '#F472B6',
     accent2: '#FACC15',
@@ -355,10 +344,9 @@ export const BUILT_IN_GAME_SLOTS: GameDefinition[] = [
       { key: 'sketchSeconds', label: 'Sketch Time (sec)', type: 'number', min: 30, max: 90, defaultValue: 60 },
       { key: 'customWords', label: 'Allow Host Custom Prompts', type: 'toggle', defaultValue: true }
     ],
-    moduleStatus: 'slot',
-    version: '0.0.0-slot',
-    author: 'LANForge Core',
-    promptFile: '15-party-quiz-sketch-arena.md',
+    moduleStatus: 'builtin',
+    version: '2.0.0',
+    author: 'LANForge',
     rendererKey: 'partyquiz'
   }
 ];

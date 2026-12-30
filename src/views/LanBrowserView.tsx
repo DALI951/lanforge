@@ -47,8 +47,10 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   const [joinError, setJoinError] = useState<string | null>(null);
 
   const activeHostPeers = peers.filter((p) => p.hostedRoom !== null);
-  const newerPeers = peers.filter((p) => p.isNewerThanLocal && p.shareUpdates && p.updatePort > 0);
-  const bestNewerPeer = newerPeers[0] ?? null;
+  const newerPeer =
+    peers.find(
+      (p) => p.isNewerThanLocal && p.shareUpdates && p.updatePort > 0 && (p.depsCompatible || p.hasStandaloneExe)
+    ) ?? null;
 
   const handleJoin = async (ip: string, port: number, key: string) => {
     setJoinError(null);
@@ -79,16 +81,16 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
       {/* Hero Telemetry & Quick Actions */}
       <section className="lan-hero">
         <div>
-          <div className="kicker">MULTI-HOST SAME WI-FI HUB</div>
+          <div className="kicker">SAME WI-FI MULTI-HOST HUB</div>
           <h1 className="h1">Pick a Host. Pick a Game. Play 1–10P.</h1>
           <p className="muted" style={{ margin: '8px 0 0', maxWidth: '58ch' }}>
-            Every PC on your Wi-Fi appears here automatically. Multiple players can host different rooms at the same time—and anyone with a newer version shares instant Zero-UAC updates over LAN.
+            Anyone on your Wi-Fi can host a room at the same time. Pick a host to join, launch solo with AI bots, and stay automatically synced to the newest version over Wi-Fi.
           </p>
 
           <div className="lan-telemetry-strip">
             <span className="telemetry-pill tabular">
               <Wifi size={14} color="#22C55E" />
-              <span>Local IP:</span>
+              <span>Wi-Fi IP:</span>
               <strong>{diagnostics?.localIps[0] || '127.0.0.1'}</strong>
             </span>
             <span className="telemetry-pill tabular">
@@ -98,7 +100,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
             </span>
             <span className="telemetry-pill tabular">
               <Users size={14} color="#A78BFA" />
-              <span>Peers on Wi-Fi:</span>
+              <span>Online on Wi-Fi:</span>
               <strong>{peers.length}</strong>
             </span>
           </div>
@@ -110,9 +112,9 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
               <Plus size={16} />
               Host New Room
             </button>
-            <button type="button" className="btn btn-ghost" onClick={onRefresh} title="Broadcast discovery ping now">
+            <button type="button" className="btn btn-ghost" onClick={onRefresh} title="Refresh Wi-Fi rooms">
               <RefreshCw size={15} />
-              Rescan Wi-Fi
+              Rescan
             </button>
           </div>
 
@@ -122,7 +124,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
               style={{ width: 215, fontFamily: 'var(--font-mono)', fontSize: '0.78rem' }}
               value={manualHost}
               onChange={(e) => setManualHost(e.target.value)}
-              placeholder="Direct IP:Port (backup)"
+              placeholder="Direct IP:Port (optional)"
               aria-label="Direct Host IP and Port"
             />
             <button type="submit" className="btn btn-ghost" disabled={joiningKey === 'manual'}>
@@ -148,28 +150,28 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
         </div>
       )}
 
-      {/* Peer-to-Peer Wi-Fi Update Alert Banner */}
-      {bestNewerPeer && (
+      {/* Shown if a newer version is on Wi-Fi and waiting for manual retry or paused auto-sync */}
+      {newerPeer && (
         <section className="peer-update-banner" aria-label="Newer version available on Wi-Fi">
           <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             <div
               style={{
-                width: 40,
-                height: 40,
-                borderRadius: 12,
+                width: 38,
+                height: 38,
+                borderRadius: 11,
                 background: 'rgba(245, 158, 11, 0.2)',
                 display: 'grid',
                 placeItems: 'center'
               }}
             >
-              <Zap size={20} color="#F59E0B" />
+              <Zap size={19} color="#F59E0B" />
             </div>
             <div>
-              <div style={{ fontWeight: 800, fontSize: '0.96rem', color: '#FEF3C7' }}>
-                Newer Version v{bestNewerPeer.appVersion} Available from {bestNewerPeer.peerName} on Wi-Fi
+              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#FEF3C7' }}>
+                v{newerPeer.appVersion} Ready from {newerPeer.peerName} on Wi-Fi
               </div>
-              <div style={{ fontSize: '0.82rem', color: '#FDE68A' }}>
-                Update directly from {bestNewerPeer.ip} over local Wi-Fi — Zero-UAC hot-delta patch, no internet required.
+              <div style={{ fontSize: '0.8rem', color: '#FDE68A' }}>
+                Syncs directly over local Wi-Fi in seconds.
               </div>
             </div>
           </div>
@@ -178,10 +180,10 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
             type="button"
             className="btn btn-warm"
             disabled={isBusyUpdating}
-            onClick={() => onUpdateFromPeer(bestNewerPeer)}
+            onClick={() => onUpdateFromPeer(newerPeer)}
           >
             <Download size={15} />
-            Update from {bestNewerPeer.peerName}
+            Update Now
           </button>
         </section>
       )}
@@ -190,32 +192,32 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
       <section style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
         <div className="section-header">
           <div>
-            <div className="kicker">LIVE LAN ROOM BROWSER</div>
-            <h2 className="h2">Active Hosts on Your Wi-Fi ({activeHostPeers.length})</h2>
+            <div className="kicker">LIVE WI-FI ROOMS</div>
+            <h2 className="h2">Active Hosts ({activeHostPeers.length})</h2>
           </div>
           <span className="muted" style={{ fontSize: '0.8rem' }}>
-            2, 3, or more friends can host separate rooms at the same time
+            Multiple hosts can run different games on the same Wi-Fi simultaneously
           </span>
         </div>
 
         {activeHostPeers.length === 0 ? (
-          <div className="panel" style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: 24, alignItems: 'center' }}>
+          <div className="panel" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: 24, alignItems: 'center' }}>
             <div>
-              <div className="kicker">NO ACTIVE ROOMS YET</div>
+              <div className="kicker">READY TO PLAY</div>
               <h3 className="h2" style={{ fontSize: '1.35rem', marginBottom: 8 }}>
-                Be the First Host on This Wi-Fi
+                Host the First Room on This Wi-Fi
               </h3>
               <p className="muted" style={{ margin: '0 0 16px' }}>
-                Click <strong>Host New Room</strong> to pick any of the 12 core games (or an imported custom game cartridge). Your room appears automatically on every other LANForge PC on the same Wi-Fi—or play solo with AI bots right away.
+                Click <strong>Host New Room</strong> to choose any of the 12 built-in games (or your own added game pack). Everyone else on the same Wi-Fi sees your room instantly—or jump in solo with AI bots right now.
               </p>
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button type="button" className="btn btn-primary" onClick={() => onOpenHostModal()}>
                   <Plus size={15} />
-                  Host a Room Now
+                  Host a Room
                 </button>
                 <button type="button" className="btn btn-ghost" onClick={onNavigateVault}>
                   <Gamepad2 size={15} />
-                  Browse All 12 Games
+                  Browse All {games.length} Games
                 </button>
               </div>
             </div>
@@ -251,14 +253,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                   }}
                 >
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
-                    <span
-                      style={{
-                        width: 8,
-                        height: 22,
-                        borderRadius: 99,
-                        background: g.accent
-                      }}
-                    />
+                    <span style={{ width: 8, height: 22, borderRadius: 99, background: g.accent }} />
                     <span style={{ fontWeight: 700, fontSize: '0.86rem' }}>
                       {g.code}. {g.title}
                     </span>
@@ -290,9 +285,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                       <span className={`status-tag ${room.status === 'lobby' ? 'installed' : 'slot'}`}>
                         {room.status === 'lobby' ? '● IN LOBBY' : '▶ IN MATCH'}
                       </span>
-                      <span className="status-tag slot tabular">
-                        v{room.appVersion}
-                      </span>
+                      <span className="status-tag slot tabular">v{room.appVersion}</span>
                     </div>
                   </div>
 
@@ -330,7 +323,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                         }}
                       >
                         <Crown size={13} color="#F59E0B" />
-                        <span>HOST: {room.hostName}</span>
+                        <span>{room.hostName}</span>
                         <span>•</span>
                         <span>{room.hostIp}:{room.wsPort}</span>
                       </div>
@@ -346,7 +339,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                           onClick={() => onUpdateFromPeer(peer)}
                         >
                           <Download size={14} />
-                          Update v{room.appVersion}
+                          Sync v{room.appVersion}
                         </button>
                       )}
                       <button
@@ -363,7 +356,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                         {peer.isSelf
                           ? 'Open Your Lobby'
                           : joiningKey === joinKey
-                            ? 'Connecting...'
+                            ? 'Joining...'
                             : isFull
                               ? 'Room Full'
                               : 'Join Host'}
@@ -377,26 +370,26 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
         )}
       </section>
 
-      {/* Discovered Wi-Fi Peers Strip */}
-      <section className="panel" style={{ padding: '16px 20px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-          <div style={{ fontWeight: 700, fontSize: '0.9rem' }}>
-            Wi-Fi Peers Detected ({peers.length})
+      {/* Compact Wi-Fi Players Strip */}
+      <section className="panel" style={{ padding: '14px 18px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
+          <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
+            Players on Same Wi-Fi ({peers.length})
           </div>
-          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: 'var(--ink-3)' }}>
-            UDP Broadcast Port 45888
+          <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: '#86EFAC' }}>
+            ● Wi-Fi Auto-Sync Active
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 9, flexWrap: 'wrap' }}>
           {peers.map((p) => (
             <div
               key={p.peerId}
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
-                gap: 9,
-                padding: '7px 12px',
+                gap: 8,
+                padding: '6px 11px',
                 borderRadius: 'var(--r-md)',
                 background: 'rgba(255,255,255,0.04)',
                 border: p.isNewerThanLocal
@@ -414,20 +407,6 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
               />
               <strong>{p.peerName}{p.isSelf ? ' (You)' : ''}</strong>
               <span className="ver-pill tabular">v{p.appVersion}</span>
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem', color: 'var(--ink-3)' }}>
-                {p.ip}
-              </span>
-              {p.isNewerThanLocal && p.shareUpdates && (
-                <button
-                  type="button"
-                  className="btn btn-warm"
-                  style={{ minHeight: 26, padding: '3px 9px', fontSize: '0.72rem' }}
-                  disabled={isBusyUpdating}
-                  onClick={() => onUpdateFromPeer(p)}
-                >
-                  Pull Update
-                </button>
-              )}
             </div>
           ))}
         </div>

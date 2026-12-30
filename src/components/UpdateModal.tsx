@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { CheckCircle2, Download, ShieldAlert, X, Zap } from 'lucide-react';
+import { CheckCircle2, RefreshCw, X, Zap } from 'lucide-react';
 import type { UpdateProgressEvent } from '@shared/types';
 
 interface UpdateModalProps {
@@ -27,10 +27,9 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
   }, [open]);
 
   const inFlight =
-    progress &&
-    ['checking', 'downloading', 'verifying', 'applying'].includes(progress.phase);
+    progress && ['checking', 'downloading', 'verifying', 'applying'].includes(progress.phase);
   const terminal =
-    progress && ['error', 'cancelled', 'restarting', 'launching-installer'].includes(progress.phase);
+    progress && ['error', 'cancelled', 'restarting', 'launching-standalone'].includes(progress.phase);
 
   return (
     <dialog
@@ -46,20 +45,16 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
         <>
           <div className="dialog-head">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              {progress.phase === 'error' ? (
-                <ShieldAlert size={20} color="#FDA4AF" />
-              ) : progress.phase === 'restarting' ? (
+              {progress.phase === 'restarting' || progress.phase === 'launching-standalone' ? (
                 <CheckCircle2 size={20} color="#86EFAC" />
-              ) : progress.source === 'peer' ? (
-                <Zap size={20} color="#F59E0B" />
+              ) : progress.phase === 'error' ? (
+                <RefreshCw size={20} color="#FDA4AF" />
               ) : (
-                <Download size={20} color="#38BDF8" />
+                <Zap size={20} color="#F59E0B" />
               )}
               <div>
-                <h1 id="update-modal-title" className="h2" style={{ fontSize: '1.08rem' }}>
-                  {progress.source === 'peer'
-                    ? 'Wi-Fi Peer Hot-Delta Update'
-                    : 'Zero-UAC Hot-Delta Update'}
+                <h1 id="update-modal-title" className="h2" style={{ fontSize: '1.06rem' }}>
+                  Updating Over Wi-Fi
                 </h1>
                 <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
                   {progress.sourceLabel}
@@ -76,7 +71,13 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
           <div className="dialog-body">
             <div style={{ fontSize: '0.9rem', color: 'var(--ink-1)' }}>{progress.message}</div>
 
-            <div className="progress-track" role="progressbar" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100}>
+            <div
+              className="progress-track"
+              role="progressbar"
+              aria-valuenow={progress.percent}
+              aria-valuemin={0}
+              aria-valuemax={100}
+            >
               <div className="progress-fill" style={{ width: `${Math.max(4, progress.percent)}%` }} />
             </div>
 
@@ -105,7 +106,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
           <div className="dialog-foot">
             {inFlight ? (
               <button type="button" className="btn btn-danger" onClick={onCancel}>
-                Stop / Cancel Update
+                Cancel
               </button>
             ) : (
               <button type="button" className="btn btn-ghost" onClick={onDismiss}>

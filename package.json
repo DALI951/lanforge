@@ -1,15 +1,11 @@
 {
   "name": "lanforge",
   "productName": "LANForge",
-  "version": "1.12.0",
-  "description": "Multi-Game Same-Wi-Fi LAN Party Hub with Zero-UAC Hot-Delta & Peer-to-Peer LAN Updates",
-  "author": "DALI951",
+  "version": "2.0.0",
+  "description": "Multi-Game Same-Wi-Fi LAN Party Hub with Automatic Wi-Fi Peer Updates",
+  "author": "LANForge",
   "license": "MIT",
   "main": "dist-electron/electron/boot.js",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/DALI951/lanforge.git"
-  },
   "scripts": {
     "dev:vite": "vite",
     "dev": "concurrently -k \"npm run dev:vite\" \"npm run build:electron && wait-on http://localhost:5173 && electron .\"",
@@ -71,6 +67,7 @@
         }
       ],
       "icon": "build/icon.ico",
+      "requestedExecutionLevel": "asInvoker",
       "artifactName": "LANForge-${version}.exe"
     },
     "portable": {

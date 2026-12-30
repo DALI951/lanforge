@@ -19,6 +19,12 @@ export interface PeerUpdateServerConfig {
   isSharingEnabled: () => boolean;
 }
 
+export function getRunningStandaloneExePath(): string | null {
+  const portable = process.env.PORTABLE_EXECUTABLE_FILE;
+  if (portable && fs.existsSync(portable)) return portable;
+  return null;
+}
+
 export class PeerUpdateServer {
   private server: http.Server | null = null;
   private port = 0;
@@ -37,6 +43,10 @@ export class PeerUpdateServer {
     return this.servedCount;
   }
 
+  hasStandaloneExe(): boolean {
+    return getRunningStandaloneExePath() !== null;
+  }
+
   private async ensureCachedPatch(): Promise<{ manifest: DeltaManifest; zipPath: string }> {
     const cacheDir = getUpdateCacheDir();
     const safeVer = this.cfg.appVersion.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -47,7 +57,6 @@ export class PeerUpdateServer {
       return { manifest: this.cachedManifest, zipPath: this.cachedZipPath };
     }
 
-    // Reuse cached disk artifacts if they match current version & depsHash
     const existingManifest = readJsonSafe<DeltaManifest>(manifestPath);
     if (
       existingManifest &&
@@ -60,20 +69,21 @@ export class PeerUpdateServer {
       return { manifest: existingManifest, zipPath };
     }
 
-    // Single-flight pack so concurrent LAN peers wait on one archive build
     if (!this.buildingPromise) {
-      this.buildingPromise = Promise.resolve().then(() => {
-        const manifest = buildHotPatchArchiveFromRoot({
-          sourceRoot: this.cfg.activeRoot,
-          outZipPath: zipPath,
-          outManifestPath: manifestPath
+      this.buildingPromise = Promise.resolve()
+        .then(() => {
+          const manifest = buildHotPatchArchiveFromRoot({
+            sourceRoot: this.cfg.activeRoot,
+            outZipPath: zipPath,
+            outManifestPath: manifestPath
+          });
+          this.cachedManifest = manifest;
+          this.cachedZipPath = zipPath;
+          return { manifest, zipPath };
+        })
+        .finally(() => {
+          this.buildingPromise = null;
         });
-        this.cachedManifest = manifest;
-        this.cachedZipPath = zipPath;
-        return { manifest, zipPath };
-      }).finally(() => {
-        this.buildingPromise = null;
-      });
     }
 
     return this.buildingPromise;
@@ -87,19 +97,22 @@ export class PeerUpdateServer {
         res.setHeader('Cache-Control', 'no-store');
         if (!this.cfg.isSharingEnabled()) {
           res.writeHead(403, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Peer update sharing is disabled on this PC.' }));
+          res.end(JSON.stringify({ error: 'Wi-Fi update sharing is paused on this PC.' }));
           return;
         }
 
         const url = new URL(req.url || '/', 'http://127.0.0.1');
         if (url.pathname === '/lan-update/info') {
+          const exePath = getRunningStandaloneExePath();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
               version: this.cfg.appVersion,
               depsHash: this.cfg.depsHash,
               peerName: this.cfg.getPeerName(),
-              shareUpdates: true
+              shareUpdates: true,
+              hasStandaloneExe: exePath !== null,
+              standaloneExeSize: exePath ? fs.statSync(exePath).size : 0
             })
           );
           return;
@@ -125,14 +138,33 @@ export class PeerUpdateServer {
           return;
         }
 
-        // Serve installed external game cartridge packs over LAN to peers
+        // Full standalone .exe fallback over Wi-Fi if native runtime deps ever change
+        if (url.pathname === '/lan-update/app.exe') {
+          const exePath = getRunningStandaloneExePath();
+          if (!exePath) {
+            res.writeHead(404, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'Standalone executable unavailable on this peer.' }));
+            return;
+          }
+          const stat = fs.statSync(exePath);
+          this.servedCount++;
+          res.writeHead(200, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(stat.size),
+            'X-LANForge-Version': this.cfg.appVersion
+          });
+          fs.createReadStream(exePath).pipe(res);
+          return;
+        }
+
+        // Serve installed external game packs over Wi-Fi
         const gameMatch = url.pathname.match(/^\/lan-update\/games\/([a-z0-9_-]+)\.zip$/i);
         if (gameMatch) {
           const gameId = gameMatch[1].toLowerCase();
           const gameFolder = path.join(getGamesDir(), gameId);
           if (!fs.existsSync(path.join(gameFolder, 'lanforge-game.json'))) {
             res.writeHead(404, { 'Content-Type': 'application/json' });
-            res.end(JSON.stringify({ error: 'Game cartridge not installed on this peer.' }));
+            res.end(JSON.stringify({ error: 'Game pack not installed on this peer.' }));
             return;
           }
           const zip = new AdmZip();

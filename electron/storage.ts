@@ -54,7 +54,7 @@ function defaultProfile(): UserProfile {
     avatarColor: color,
     avatarBadge: hostShort.slice(0, 2).toUpperCase(),
     shareUpdatesOnLan: true,
-    autoCheckUpdates: true,
+    autoUpdateFromLan: true,
     preferredRoomName: `${hostShort}'s LAN Party`,
     reducedMotion: false
   };

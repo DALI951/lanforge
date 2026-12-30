@@ -13,7 +13,7 @@ const makeProfile = (id, name, color) => ({
   avatarColor: color,
   avatarBadge: name.slice(0, 2).toUpperCase(),
   shareUpdatesOnLan: true,
-  autoCheckUpdates: false,
+  autoUpdateFromLan: false,
   preferredRoomName: `${name}'s Room`,
   reducedMotion: false
 });

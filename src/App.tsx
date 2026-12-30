@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  CloudDownload,
-  FileCode2,
   Gamepad2,
   Minus,
   Plus,
   Radio,
   Search,
+  Settings,
   Square,
   Users,
   X,
@@ -17,36 +16,34 @@ import type {
   GameDefinition,
   LanPeerInfo,
   RuntimeDiagnostics,
-  UpdateCheckResult,
   UpdateProgressEvent,
   UserProfile
 } from '@shared/types';
 import { CommandPalette, type CommandAction } from '@/components/CommandPalette';
 import { HostRoomModal } from '@/components/HostRoomModal';
+import { ProfileModal } from '@/components/ProfileModal';
 import { UpdateModal } from '@/components/UpdateModal';
 import { ActiveLobbyView } from '@/views/ActiveLobbyView';
-import { BlueprintsView } from '@/views/BlueprintsView';
 import { GameVaultView } from '@/views/GameVaultView';
 import { LanBrowserView } from '@/views/LanBrowserView';
-import { UpdatesNetworkView } from '@/views/UpdatesNetworkView';
 import { getBuiltInGameModule } from '@/games/registry';
+
+type TabId = 'play' | 'vault' | 'lobby';
 
 function enrichGamesWithBuiltIns(list: GameDefinition[]): GameDefinition[] {
   return list.map((g) => {
     const mod = getBuiltInGameModule(g.id);
-    if (mod && g.moduleStatus === 'slot') {
+    if (mod && g.moduleStatus !== 'external') {
       return {
         ...g,
         moduleStatus: 'builtin',
         version: mod.version,
-        edition: 'PLAYABLE BUILT-IN'
+        edition: 'PLAYABLE • 1–10P'
       };
     }
     return g;
   });
 }
-
-type TabId = 'play' | 'vault' | 'lobby' | 'blueprints' | 'updates';
 
 export const App: React.FC = () => {
   const [tab, setTab] = useState<TabId>('play');
@@ -58,11 +55,9 @@ export const App: React.FC = () => {
 
   const [hostModalOpen, setHostModalOpen] = useState(false);
   const [hostModalGameId, setHostModalGameId] = useState<string | undefined>(undefined);
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
   const [cmdOpen, setCmdOpen] = useState(false);
-  const [promptFocusGameId, setPromptFocusGameId] = useState<string | null>(null);
 
-  const [githubCheck, setGithubCheck] = useState<UpdateCheckResult | null>(null);
-  const [checkingGitHub, setCheckingGitHub] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -94,9 +89,6 @@ export const App: React.FC = () => {
       setPeers(peerList);
       setActiveRoom(room);
       setDiagnostics(diag);
-      if (prof.autoCheckUpdates) {
-        api.updates.checkGitHub().then(setGithubCheck).catch(() => {});
-      }
     });
 
     const unsubPeers = api.lan.onPeersUpdated(setPeers);
@@ -117,7 +109,7 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Global Ctrl+K Command Palette shortcut
+  // Global Ctrl+K quick launcher
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -130,7 +122,10 @@ export const App: React.FC = () => {
   }, []);
 
   const newerPeer = useMemo(
-    () => peers.find((p) => p.isNewerThanLocal && p.shareUpdates && p.updatePort > 0) ?? null,
+    () =>
+      peers.find(
+        (p) => p.isNewerThanLocal && p.shareUpdates && p.updatePort > 0 && (p.depsCompatible || p.hasStandaloneExe)
+      ) ?? null,
     [peers]
   );
 
@@ -138,8 +133,6 @@ export const App: React.FC = () => {
     () => peers.filter((p) => p.hostedRoom !== null).length,
     [peers]
   );
-
-  const hasAnyUpdate = Boolean(newerPeer || githubCheck?.updateAvailable);
 
   const openHostModal = useCallback((gameId?: string) => {
     setHostModalGameId(gameId);
@@ -151,7 +144,7 @@ export const App: React.FC = () => {
       const room = await window.lanforge.lan.hostRoom(params);
       setActiveRoom(room);
       setTab('lobby');
-      showToast(`Hosting "${room.roomName}" on Wi-Fi port ${room.wsPort}`);
+      showToast(`Hosting "${room.roomName}" on Wi-Fi`);
     },
     [showToast]
   );
@@ -166,33 +159,12 @@ export const App: React.FC = () => {
     [showToast]
   );
 
-  const handleCheckGitHub = useCallback(async () => {
-    if (checkingGitHub) return;
-    setCheckingGitHub(true);
-    try {
-      const res = await window.lanforge.updates.checkGitHub();
-      setGithubCheck(res);
-      if (res.updateAvailable) {
-        showToast(`v${res.latestVersion} available on GitHub (${res.updateMode})`);
-      } else if (!res.error) {
-        showToast(`Up to date on v${res.currentVersion}`);
-      }
-    } finally {
-      setCheckingGitHub(false);
-    }
-  }, [checkingGitHub, showToast]);
-
-  const handleApplyUpdate = useCallback(async (target: UpdateCheckResult) => {
-    if (isBusyUpdating) return;
-    await window.lanforge.updates.applyUpdate(target);
-  }, [isBusyUpdating]);
-
   const handleUpdateFromPeer = useCallback(
     async (peer: LanPeerInfo) => {
       if (isBusyUpdating) return;
       const check = await window.lanforge.updates.checkPeer(peer.ip, peer.updatePort, peer.peerName);
       if (check.error) {
-        showToast(`Peer check failed: ${check.error}`);
+        showToast(check.error);
         return;
       }
       if (!check.updateAvailable) {
@@ -208,19 +180,9 @@ export const App: React.FC = () => {
     const res = await window.lanforge.games.importPack();
     if (res.ok && res.games && res.game) {
       setGames(enrichGamesWithBuiltIns(res.games));
-      showToast(`Installed game cartridge "${res.game.title}"!`);
+      showToast(`Added "${res.game.title}" to your games!`);
     } else if (res.error) {
-      showToast(`Import failed: ${res.error}`);
-    }
-  }, [showToast]);
-
-  const handleInstallStarter = useCallback(async () => {
-    const res = await window.lanforge.games.installStarterTemplate();
-    if (res.ok && res.games && res.game) {
-      setGames(enrichGamesWithBuiltIns(res.games));
-      showToast(`Added "${res.game.title}" to Game Vault!`);
-    } else if (res.error) {
-      showToast(`Failed: ${res.error}`);
+      showToast(`Could not add game: ${res.error}`);
     }
   }, [showToast]);
 
@@ -228,37 +190,30 @@ export const App: React.FC = () => {
     async (gameId: string) => {
       const updated = await window.lanforge.games.removeExternal(gameId);
       setGames(enrichGamesWithBuiltIns(updated));
-      showToast('Removed external game cartridge.');
+      showToast('Removed added game.');
     },
     [showToast]
   );
 
-  const handleOpenPrompt = useCallback((gameId: string) => {
-    setPromptFocusGameId(gameId);
-    setTab('blueprints');
-  }, []);
-
   const commandActions: CommandAction[] = useMemo(() => {
     const base: CommandAction[] = [
       { id: 'host', label: 'Host a New Wi-Fi Room', section: 'LAN', hint: '1–10P', run: () => openHostModal() },
-      { id: 'nav-play', label: 'Go to Wi-Fi Lobby Browser', section: 'Navigation', run: () => setTab('play') },
-      { id: 'nav-vault', label: 'Go to Game Vault (12+ Games)', section: 'Navigation', run: () => setTab('vault') },
-      { id: 'nav-prompts', label: 'Go to 12 Game Build Prompts', section: 'Navigation', run: () => setTab('blueprints') },
-      { id: 'nav-updates', label: 'Go to Updates & Wi-Fi P2P Sync', section: 'Navigation', run: () => setTab('updates') },
-      { id: 'check-gh', label: 'Check GitHub for Hot-Delta Updates', section: 'Updates', run: () => { setTab('updates'); handleCheckGitHub(); } },
-      { id: 'import-pack', label: 'Import New Game Cartridge (.zip)', section: 'Games', run: () => handleImportGamePack() }
+      { id: 'nav-play', label: 'Go to Wi-Fi Hosts', section: 'Navigation', run: () => setTab('play') },
+      { id: 'nav-vault', label: 'Go to Games Library', section: 'Navigation', run: () => setTab('vault') },
+      { id: 'import-pack', label: 'Add New Game Pack (.zip)', section: 'Games', run: () => handleImportGamePack() },
+      { id: 'profile', label: 'Edit Player Name & Wi-Fi Sync', section: 'Settings', run: () => setProfileModalOpen(true) }
     ];
     for (const g of games) {
       base.push({
         id: `host-${g.id}`,
         label: `Host: ${g.code}. ${g.title}`,
-        section: 'Quick Host',
+        section: 'Play Now',
         hint: g.categoryLabel,
         run: () => openHostModal(g.id)
       });
     }
     return base;
-  }, [games, openHostModal, handleCheckGitHub, handleImportGamePack]);
+  }, [games, openHostModal, handleImportGamePack]);
 
   const reducedMotion = Boolean(profile?.reducedMotion);
 
@@ -272,36 +227,34 @@ export const App: React.FC = () => {
             <span className="app-brand-name">LANFORGE</span>
           </div>
           <span className={`ver-pill tabular ${diagnostics?.usingHotOverlay ? 'is-overlay' : ''}`}>
-            v{diagnostics?.appVersion || '1.0.0'}
-            {diagnostics?.usingHotOverlay ? ' • HOT' : ''}
+            v{diagnostics?.appVersion || '2.0.0'}
           </span>
         </div>
 
         <div className="titlebar-center no-drag">
           <button type="button" className="cmd-trigger" onClick={() => setCmdOpen(true)}>
             <Search size={13} />
-            <span>Search games, hosts, prompts...</span>
+            <span>Search games or hosts...</span>
             <span className="kbd">Ctrl K</span>
           </button>
         </div>
 
         <div className="titlebar-right no-drag">
-          {hasAnyUpdate && (
+          {newerPeer && (
             <button
               type="button"
               className="update-alert-pill"
-              onClick={() => setTab('updates')}
+              disabled={isBusyUpdating}
+              onClick={() => handleUpdateFromPeer(newerPeer)}
             >
               <Zap size={12} />
-              {newerPeer
-                ? `Peer v${newerPeer.appVersion} Ready`
-                : `GitHub v${githubCheck?.latestVersion} Ready`}
+              Sync v{newerPeer.appVersion}
             </button>
           )}
 
-          <span className="wifi-status-pill tabular" title="Active local Wi-Fi network">
+          <span className="wifi-status-pill tabular" title="Local Wi-Fi address">
             <span className="pulse-dot" aria-hidden="true" />
-            {diagnostics?.localIps[0] || 'LAN'}
+            {diagnostics?.localIps[0] || 'Wi-Fi'}
           </span>
 
           <div className="win-controls">
@@ -337,7 +290,7 @@ export const App: React.FC = () => {
       <div className="workspace">
         <aside className="rail">
           <div>
-            <div className="rail-section-label">LAN PARTY HUB</div>
+            <div className="rail-section-label">LAN PARTY</div>
             <nav className="rail-nav" aria-label="Main navigation">
               <button
                 type="button"
@@ -376,33 +329,9 @@ export const App: React.FC = () => {
               >
                 <span className="rail-item-left">
                   <Gamepad2 size={17} />
-                  <span>Game Vault</span>
+                  <span>Games</span>
                 </span>
                 <span className="rail-badge tabular">{games.length}</span>
-              </button>
-
-              <button
-                type="button"
-                className={`rail-item ${tab === 'blueprints' ? 'is-active' : ''}`}
-                onClick={() => setTab('blueprints')}
-              >
-                <span className="rail-item-left">
-                  <FileCode2 size={17} />
-                  <span>12 Game Prompts</span>
-                </span>
-                <span className="rail-badge tabular">12</span>
-              </button>
-
-              <button
-                type="button"
-                className={`rail-item ${tab === 'updates' ? 'is-active' : ''}`}
-                onClick={() => setTab('updates')}
-              >
-                <span className="rail-item-left">
-                  <CloudDownload size={17} />
-                  <span>Updates &amp; P2P</span>
-                </span>
-                {hasAnyUpdate && <span className="rail-badge is-warn">NEW</span>}
               </button>
             </nav>
 
@@ -421,9 +350,11 @@ export const App: React.FC = () => {
               className="rail-profile"
               role="button"
               tabIndex={0}
-              onClick={() => setTab('updates')}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setTab('updates'); }}
-              title="Edit player profile & peer update sharing"
+              onClick={() => setProfileModalOpen(true)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') setProfileModalOpen(true);
+              }}
+              title="Edit player name and Wi-Fi auto-update settings"
             >
               <span className="avatar-circle" style={{ background: profile.avatarColor }}>
                 {profile.avatarBadge}
@@ -431,9 +362,10 @@ export const App: React.FC = () => {
               <div className="profile-meta">
                 <div className="profile-name">{profile.displayName}</div>
                 <div className="profile-sub">
-                  {profile.shareUpdatesOnLan ? 'LAN P2P Sharing ON' : 'LAN Sharing OFF'}
+                  {profile.autoUpdateFromLan ? 'Auto Wi-Fi Sync ON' : 'Wi-Fi Sync Manual'}
                 </div>
               </div>
+              <Settings size={15} color="#8898B6" />
             </div>
           )}
         </aside>
@@ -449,7 +381,7 @@ export const App: React.FC = () => {
               onRefresh={async () => {
                 const updated = await window.lanforge.lan.refreshDiscovery();
                 setPeers(updated);
-                showToast('Broadcasted Wi-Fi discovery ping.');
+                showToast('Scanned local Wi-Fi for hosts.');
               }}
               onOpenHostModal={openHostModal}
               onOpenActiveLobby={() => setTab('lobby')}
@@ -464,9 +396,7 @@ export const App: React.FC = () => {
               games={games}
               reducedMotion={reducedMotion}
               onHostGame={(gameId) => openHostModal(gameId)}
-              onOpenPrompt={handleOpenPrompt}
               onImportGamePack={handleImportGamePack}
-              onInstallStarterTemplate={handleInstallStarter}
               onRemoveExternal={handleRemoveExternal}
               onOpenGamesFolder={() => window.lanforge.games.openGamesFolder()}
             />
@@ -501,47 +431,6 @@ export const App: React.FC = () => {
               onToggleReady={() => window.lanforge.lan.toggleReady()}
               onSetTeam={(tm) => window.lanforge.lan.setTeam(tm)}
               onSendChat={(txt) => window.lanforge.lan.sendChat(txt)}
-              onOpenPrompt={handleOpenPrompt}
-            />
-          )}
-
-          {tab === 'blueprints' && (
-            <BlueprintsView
-              games={games}
-              initialGameId={promptFocusGameId}
-              onHostGame={(id) => openHostModal(id)}
-            />
-          )}
-
-          {tab === 'updates' && profile && (
-            <UpdatesNetworkView
-              profile={profile}
-              peers={peers}
-              diagnostics={diagnostics}
-              githubResult={githubCheck}
-              checkingGitHub={checkingGitHub}
-              isBusyUpdating={isBusyUpdating}
-              onSaveProfile={async (next) => {
-                const saved = await window.lanforge.profile.save(next);
-                setProfile(saved);
-                showToast('Profile saved & mirrored to backup.');
-              }}
-              onCheckGitHub={handleCheckGitHub}
-              onApplyUpdate={handleApplyUpdate}
-              onUpdateFromPeer={handleUpdateFromPeer}
-              onExportBackup={async () => {
-                const res = await window.lanforge.profile.exportBackup();
-                if (res.ok) showToast('Exported profile backup JSON.');
-              }}
-              onImportBackup={async () => {
-                const res = await window.lanforge.profile.importBackup();
-                if (res.ok && res.profile) {
-                  setProfile(res.profile);
-                  showToast('Restored profile from backup!');
-                } else if (res.error) {
-                  showToast(res.error);
-                }
-              }}
             />
           )}
         </main>
@@ -556,6 +445,33 @@ export const App: React.FC = () => {
         onClose={() => setHostModalOpen(false)}
         onConfirm={handleHostConfirm}
       />
+
+      {profile && (
+        <ProfileModal
+          open={profileModalOpen}
+          profile={profile}
+          diagnostics={diagnostics}
+          onClose={() => setProfileModalOpen(false)}
+          onSave={async (next) => {
+            const saved = await window.lanforge.profile.save(next);
+            setProfile(saved);
+            showToast('Profile saved.');
+          }}
+          onExportBackup={async () => {
+            const res = await window.lanforge.profile.exportBackup();
+            if (res.ok) showToast('Profile backup saved.');
+          }}
+          onImportBackup={async () => {
+            const res = await window.lanforge.profile.importBackup();
+            if (res.ok && res.profile) {
+              setProfile(res.profile);
+              showToast('Profile restored!');
+            } else if (res.error) {
+              showToast(res.error);
+            }
+          }}
+        />
+      )}
 
       <CommandPalette
         open={cmdOpen}

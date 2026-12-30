@@ -2,19 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron';
-import type { RuntimeDiagnostics, UpdateCheckResult, UserProfile } from '../shared/types';
-import {
-  getAllGames,
-  importGamePackFromZip,
-  installStarterSdkTemplateGame,
-  loadGamePromptContent,
-  removeExternalGame
-} from './gameRegistry';
+import type { LanPeerInfo, RuntimeDiagnostics, UpdateCheckResult, UserProfile } from '../shared/types';
+import { getAllGames, importGamePackFromZip, removeExternalGame } from './gameRegistry';
 import { assertSafeRelPath, computeDepsHash, readJsonSafe } from './hotUpdater';
 import { getLocalIPv4Addresses, LanEngine } from './lanEngine';
 import { PeerUpdateServer } from './peerUpdateServer';
 import { getAppDataRoot, getGamesDir, loadUserProfile, saveUserProfile } from './storage';
-import { DualSourceUpdater, GITHUB_OWNER, GITHUB_REPO } from './updater';
+import { LanPeerUpdater } from './updater';
 
 protocol.registerSchemesAsPrivileged([
   {
@@ -37,12 +31,12 @@ const usingOverlay = process.env.LANFORGE_USING_OVERLAY === '1';
 
 const activePkg = readJsonSafe<{ version?: string; dependencies?: Record<string, string> }>(
   path.join(activeRoot, 'package.json')
-) ?? { version: '1.0.0', dependencies: {} };
+) ?? { version: '2.0.0', dependencies: {} };
 const bundledPkg = readJsonSafe<{ version?: string; dependencies?: Record<string, string> }>(
   path.join(bundledRoot, 'package.json')
 ) ?? activePkg;
 
-const appVersion = process.env.LANFORGE_ACTIVE_VERSION || String(activePkg.version ?? '1.0.0');
+const appVersion = process.env.LANFORGE_ACTIVE_VERSION || String(activePkg.version ?? '2.0.0');
 const bundledVersion = process.env.LANFORGE_BUNDLED_VERSION || String(bundledPkg.version ?? appVersion);
 const depsHash = computeDepsHash(bundledPkg);
 
@@ -50,11 +44,62 @@ let mainWindow: BrowserWindow | null = null;
 let userProfile: UserProfile = loadUserProfile();
 let peerUpdateServer: PeerUpdateServer | null = null;
 let lanEngine: LanEngine | null = null;
-let updater: DualSourceUpdater | null = null;
+let updater: LanPeerUpdater | null = null;
+
+// Tracks already-attempted peer versions in this session so a cancelled/failed auto-update doesn't loop
+const attemptedAutoVersions = new Set<string>();
+let deferredAutoPeer: LanPeerInfo | null = null;
+let autoCheckInProgress = false;
 
 function sendToWindow(channel: string, payload: unknown): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send(channel, payload);
+  }
+}
+
+async function runAutoUpdateFromPeer(peer: LanPeerInfo): Promise<void> {
+  if (!updater || updater.isBusy() || autoCheckInProgress) return;
+  if (!userProfile.autoUpdateFromLan) return;
+  if (!peer.isNewerThanLocal || !peer.shareUpdates || peer.updatePort <= 0) return;
+  if (!peer.depsCompatible && !peer.hasStandaloneExe) return;
+
+  const attemptKey = `${peer.appVersion}@${peer.ip}`;
+  if (attemptedAutoVersions.has(attemptKey)) return;
+
+  // Defer cleanly if player is mid-match so gameplay is never interrupted!
+  if (lanEngine?.getActiveRoom()?.status === 'playing') {
+    deferredAutoPeer = peer;
+    return;
+  }
+
+  attemptedAutoVersions.add(attemptKey);
+  deferredAutoPeer = null;
+  autoCheckInProgress = true;
+
+  try {
+    const check = await updater.checkPeerUpdate(peer.ip, peer.updatePort, peer.peerName);
+    if (check.updateAvailable) {
+      await updater.downloadAndApply(check);
+    }
+  } catch {
+    // Fail silently; user can still click manual update if peer reconnects
+  } finally {
+    autoCheckInProgress = false;
+  }
+}
+
+function maybeTriggerAutoPeerUpdate(peers: LanPeerInfo[]): void {
+  if (!userProfile.autoUpdateFromLan || !updater || updater.isBusy() || autoCheckInProgress) return;
+  const candidate = peers.find(
+    (p) =>
+      p.isNewerThanLocal &&
+      p.shareUpdates &&
+      p.updatePort > 0 &&
+      (p.depsCompatible || p.hasStandaloneExe) &&
+      !attemptedAutoVersions.has(`${p.appVersion}@${p.ip}`)
+  );
+  if (candidate) {
+    void runAutoUpdateFromPeer(candidate);
   }
 }
 
@@ -91,7 +136,7 @@ function registerCartridgeProtocol(): void {
         headers: { 'Content-Type': mime[ext] || 'application/octet-stream' }
       });
     } catch {
-      return new Response('Invalid cartridge request', { status: 400 });
+      return new Response('Invalid game request', { status: 400 });
     }
   });
 }
@@ -112,8 +157,7 @@ function createWindow(): void {
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: false
+      nodeIntegration: false
     }
   });
 
@@ -150,6 +194,9 @@ function registerIpc(): void {
   ipcMain.handle('profile:save', (_ev, next: UserProfile) => {
     userProfile = saveUserProfile(next);
     lanEngine?.broadcastBeacon();
+    if (userProfile.autoUpdateFromLan && lanEngine) {
+      maybeTriggerAutoPeerUpdate(lanEngine.getPeersSnapshot());
+    }
     return userProfile;
   });
   ipcMain.handle('profile:export-backup', async () => {
@@ -188,12 +235,12 @@ function registerIpc(): void {
     }
   });
 
-  // Game Vault & Cartridge SDK
+  // Games & External Packs
   ipcMain.handle('games:list', () => getAllGames());
   ipcMain.handle('games:import-pack', async () => {
     if (!mainWindow) return { ok: false, error: 'Window unavailable' };
     const result = await dialog.showOpenDialog(mainWindow, {
-      title: 'Import LANForge Game Pack (.zip)',
+      title: 'Add Game Pack (.zip)',
       properties: ['openFile'],
       filters: [{ name: 'LANForge Game Pack', extensions: ['zip'] }]
     });
@@ -206,15 +253,6 @@ function registerIpc(): void {
       return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
-  ipcMain.handle('games:install-starter', () => {
-    try {
-      const res = installStarterSdkTemplateGame();
-      lanEngine?.broadcastBeacon();
-      return { ok: true, ...res };
-    } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
-    }
-  });
   ipcMain.handle('games:remove-external', (_ev, gameId: string) => {
     const games = removeExternalGame(gameId);
     lanEngine?.broadcastBeacon();
@@ -223,9 +261,6 @@ function registerIpc(): void {
   ipcMain.handle('games:open-folder', async () => {
     await shell.openPath(getGamesDir());
   });
-  ipcMain.handle('games:get-prompt', (_ev, promptFile: string) =>
-    loadGamePromptContent(activeRoot, promptFile)
-  );
   ipcMain.handle('games:get-cartridge-url', (_ev, gameId: string) => {
     const game = getAllGames().find((g) => g.id === gameId);
     if (!game || !game.entryPath) return null;
@@ -238,7 +273,9 @@ function registerIpc(): void {
   ipcMain.handle('lan:get-peers', () => lanEngine?.getPeersSnapshot() ?? []);
   ipcMain.handle('lan:refresh-discovery', () => {
     lanEngine?.broadcastBeacon();
-    return lanEngine?.getPeersSnapshot() ?? [];
+    const snapshot = lanEngine?.getPeersSnapshot() ?? [];
+    maybeTriggerAutoPeerUpdate(snapshot);
+    return snapshot;
   });
   ipcMain.handle('lan:get-active-room', () => lanEngine?.getActiveRoom() ?? null);
   ipcMain.handle(
@@ -251,6 +288,11 @@ function registerIpc(): void {
   );
   ipcMain.handle('lan:leave-room', () => {
     lanEngine?.leaveOrCloseRoom();
+    if (deferredAutoPeer) {
+      const target = deferredAutoPeer;
+      deferredAutoPeer = null;
+      void runAutoUpdateFromPeer(target);
+    }
   });
   ipcMain.handle(
     'lan:host-update-config',
@@ -269,31 +311,32 @@ function registerIpc(): void {
   ipcMain.handle('lan:host-remove-player', (_ev, playerId: string) =>
     lanEngine?.hostRemovePlayer(playerId) ?? null
   );
-  ipcMain.handle('lan:host-set-status', (_ev, status: 'lobby' | 'playing') =>
-    lanEngine?.hostSetStatus(status) ?? null
-  );
+  ipcMain.handle('lan:host-set-status', (_ev, status: 'lobby' | 'playing') => {
+    const next = lanEngine?.hostSetStatus(status) ?? null;
+    if (status === 'lobby' && deferredAutoPeer) {
+      const target = deferredAutoPeer;
+      deferredAutoPeer = null;
+      void runAutoUpdateFromPeer(target);
+    }
+    return next;
+  });
   ipcMain.handle('lan:toggle-ready', () => lanEngine?.toggleSelfReady());
   ipcMain.handle('lan:set-team', (_ev, team: 'A' | 'B' | 'FFA') => lanEngine?.setSelfTeam(team));
   ipcMain.handle('lan:send-chat', (_ev, text: string) => lanEngine?.sendChat(text));
   ipcMain.handle('lan:send-game-packet', (_ev, payload: unknown) => lanEngine?.sendGamePacket(payload));
 
-  // Dual-Source Updater (GitHub + Wi-Fi Peer-to-Peer)
+  // Pure LAN Peer-to-Peer Updater (Zero GitHub)
   ipcMain.handle('updates:diagnostics', (): RuntimeDiagnostics => ({
     appVersion,
     bundledVersion,
     isPackaged: app.isPackaged,
     usingHotOverlay: usingOverlay,
-    activeRoot,
-    bundledRoot,
-    liveDir,
-    gamesDir: getGamesDir(),
-    depsHash,
     localIps: getLocalIPv4Addresses().map((n) => n.address),
     updateServerPort: peerUpdateServer?.getPort() ?? 0,
     peerUpdatesServedCount: peerUpdateServer?.getServedCount() ?? 0,
-    githubRepo: `${GITHUB_OWNER}/${GITHUB_REPO}`
+    shareUpdatesOnLan: userProfile.shareUpdatesOnLan,
+    autoUpdateFromLan: userProfile.autoUpdateFromLan
   }));
-  ipcMain.handle('updates:check-github', () => updater!.checkGitHubUpdate());
   ipcMain.handle('updates:check-peer', (_ev, peerIp: string, peerPort: number, peerName: string) =>
     updater!.checkPeerUpdate(peerIp, peerPort, peerName)
   );
@@ -313,7 +356,7 @@ app.whenReady().then(async () => {
   });
   await peerUpdateServer.start();
 
-  updater = new DualSourceUpdater({
+  updater = new LanPeerUpdater({
     activeRoot,
     liveDir,
     bundledNodeModules,
@@ -328,8 +371,19 @@ app.whenReady().then(async () => {
     getProfile: () => userProfile,
     getGames: () => getAllGames(),
     getUpdatePort: () => peerUpdateServer?.getPort() ?? 0,
-    onPeersUpdated: (peers) => sendToWindow('lan:peers-updated', peers),
-    onRoomUpdated: (room) => sendToWindow('lan:room-updated', room),
+    hasStandaloneExe: () => peerUpdateServer?.hasStandaloneExe() ?? false,
+    onPeersUpdated: (peers) => {
+      sendToWindow('lan:peers-updated', peers);
+      maybeTriggerAutoPeerUpdate(peers);
+    },
+    onRoomUpdated: (room) => {
+      sendToWindow('lan:room-updated', room);
+      if ((!room || room.status === 'lobby') && deferredAutoPeer) {
+        const target = deferredAutoPeer;
+        deferredAutoPeer = null;
+        void runAutoUpdateFromPeer(target);
+      }
+    },
     onGamePacket: (packet) => sendToWindow('lan:game-packet', packet)
   });
   await lanEngine.startDiscovery();

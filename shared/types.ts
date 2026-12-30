@@ -35,7 +35,6 @@ export interface GameDefinition {
   moduleStatus: GameModuleStatus;
   version: string;
   author?: string;
-  promptFile?: string;
   entryPath?: string; // For external drop-in game cartridges
   rendererKey: string;
 }
@@ -46,7 +45,7 @@ export interface UserProfile {
   avatarColor: string;
   avatarBadge: string;
   shareUpdatesOnLan: boolean;
-  autoCheckUpdates: boolean;
+  autoUpdateFromLan: boolean;
   preferredRoomName: string;
   reducedMotion: boolean;
 }
@@ -79,7 +78,7 @@ export interface LanPeerInfo {
   depsHash: string;
   updatePort: number;
   shareUpdates: boolean;
-  hasSetupExe: boolean;
+  hasStandaloneExe: boolean;
   installedGameIds: string[];
   hostedRoom: DiscoveredRoomInfo | null;
   lastSeen: number;
@@ -145,29 +144,36 @@ export interface DeltaManifest {
 }
 
 export interface UpdateCheckResult {
-  source: 'github' | 'peer';
+  source: 'peer';
   sourceLabel: string;
-  peerIp?: string;
-  peerPort?: number;
+  peerIp: string;
+  peerPort: number;
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
-  updateMode: 'hot-delta' | 'full-installer' | 'none';
+  updateMode: 'hot-delta' | 'full-standalone' | 'none';
   localDepsHash: string;
   remoteDepsHash?: string;
   changedFilesCount: number;
   changedBytes: number;
   patchDownloadUrl?: string;
   manifestUrl?: string;
-  installerUrl?: string;
-  releaseNotes?: string;
-  publishedAt?: string;
+  standaloneExeUrl?: string;
   error?: string;
 }
 
 export interface UpdateProgressEvent {
-  phase: 'idle' | 'checking' | 'downloading' | 'verifying' | 'applying' | 'launching-installer' | 'restarting' | 'error' | 'cancelled';
-  source: 'github' | 'peer';
+  phase:
+    | 'idle'
+    | 'checking'
+    | 'downloading'
+    | 'verifying'
+    | 'applying'
+    | 'launching-standalone'
+    | 'restarting'
+    | 'error'
+    | 'cancelled';
+  source: 'peer';
   sourceLabel: string;
   percent: number;
   transferredBytes: number;
@@ -183,15 +189,11 @@ export interface RuntimeDiagnostics {
   bundledVersion: string;
   isPackaged: boolean;
   usingHotOverlay: boolean;
-  activeRoot: string;
-  bundledRoot: string;
-  liveDir: string;
-  gamesDir: string;
-  depsHash: string;
   localIps: string[];
   updateServerPort: number;
   peerUpdatesServedCount: number;
-  githubRepo: string;
+  shareUpdatesOnLan: boolean;
+  autoUpdateFromLan: boolean;
 }
 
 export interface ExternalGameManifest {
