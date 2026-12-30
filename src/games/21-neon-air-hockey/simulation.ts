@@ -95,6 +95,7 @@ export class AirHockeySimulation {
   private lastCountdownInt = 4;
   private goalPauseTimer = 0;
   private hitStopTimer = 0;
+  private humanElimTimer = 0;
 
   private sides = 4;
   private edges: PolygonEdge[] = [];
@@ -127,6 +128,7 @@ export class AirHockeySimulation {
     this.lastCountdownInt = 4;
     this.goalPauseTimer = 0;
     this.hitStopTimer = 0;
+    this.humanElimTimer = 0;
     this.goalBanner = null;
     this.winnerId = null;
     this.topKmh = 0;
@@ -356,6 +358,10 @@ export class AirHockeySimulation {
           }
         }
       }
+      return;
+    }
+
+    if (this.checkAllHumansEliminated()) {
       return;
     }
 
@@ -1120,6 +1126,39 @@ export class AirHockeySimulation {
     } else {
       this.hitStopTimer = 0.07;
     }
+  }
+
+  private checkAllHumansEliminated(): boolean {
+    if (this.config.mode === 'classic') return false;
+    if (this.phase !== 'playing' && this.phase !== 'goal') return false;
+
+    const humans = this.players.filter((pl) => !pl.isBot);
+    const aliveHumans = humans.filter((pl) => !pl.eliminated);
+    const alive = this.players.filter((pl) => !pl.eliminated);
+
+    if (humans.length > 0 && aliveHumans.length === 0 && alive.length > 1) {
+      this.humanElimTimer += SIM_DT;
+      if (this.humanElimTimer >= 0.95) {
+        this.humanElimTimer = 0;
+        const champ = [...alive].sort(
+          (a, b) => b.score - a.score || b.goals - a.goals || b.saves - a.saves
+        )[0];
+        this.phase = 'gameover';
+        this.winnerId = champ.id;
+        this.pucks = [];
+        this.goalBanner = {
+          title: `${champ.name} IS CHAMPION!`,
+          subtitle: `All players eliminated · ${champ.score} ${champ.score === 1 ? 'life' : 'lives'} · ${champ.goals} Goals`,
+          color: champ.color,
+          timer: 99
+        };
+        this.pushEvent({ ty: 'win', x: 0, y: 0, cl: champ.color, tx: `${champ.name} WINS!` });
+        return true;
+      }
+    } else {
+      this.humanElimTimer = 0;
+    }
+    return false;
   }
 
   public getSnapshot(): HostSnapshotPacket {

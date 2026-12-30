@@ -140,6 +140,7 @@ export class LightCycleSimulation {
   private snapSeq = 0;
   private orbsDirty = true;
   private pendingDeltaEvents: WorldEventPacket[] = [];
+  private humanElimTimer = 0;
   private basePlayers: LobbyPlayer[];
   private modeRaw: string;
   private rawSettings: Record<string, string | number | boolean>;
@@ -178,6 +179,7 @@ export class LightCycleSimulation {
     this.lastAppliedJumpSeq.clear();
     this.orbsDirty = true;
     this.pendingDeltaEvents = [];
+    this.humanElimTimer = 0;
     this.snapSeq++;
 
     const state: SimulationState = {
@@ -279,6 +281,7 @@ export class LightCycleSimulation {
     }
     this.orbsDirty = true;
     this.pendingDeltaEvents = [];
+    this.humanElimTimer = 0;
     this.snapSeq++;
 
     if (s.settings.mode === 'Endless Tail') {
@@ -684,7 +687,7 @@ export class LightCycleSimulation {
     }
 
     // 5. Evaluate round completion
-    this.checkRoundOutcome();
+    this.checkRoundOutcome(dt);
   }
 
   private applyHumanInput(cycle: CycleState, allowCountdownTurn: boolean): void {
@@ -711,10 +714,13 @@ export class LightCycleSimulation {
     }
   }
 
-  private checkRoundOutcome(): void {
+  private checkRoundOutcome(dt: number): void {
     const s = this.state;
     const total = s.cycles.length;
     const alive = s.cycles.filter((c) => c.alive);
+    const humans = s.cycles.filter((c) => !c.isBot);
+    const aliveHumans = alive.filter((c) => !c.isBot);
+    const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
 
     // Pure solo free-ride mode (0 bots): restart cleanly only when player shatters
     if (total === 1) {
@@ -733,20 +739,46 @@ export class LightCycleSimulation {
     if (s.settings.mode === 'Team Ribbons') {
       const aliveA = alive.filter((c) => c.team === 'A').length;
       const aliveB = alive.filter((c) => c.team === 'B').length;
-      if (aliveA > 0 && aliveB > 0) return;
+      let winTeam: 'A' | 'B';
 
-      if (aliveA === 0 && aliveB === 0) {
-        s.lastRoundDraw = true;
-        s.lastRoundWinnerIdx = null;
-        s.lastRoundWinnerTeam = null;
-        s.phase = 'round-over';
-        s.phaseTimer = s.settings.roundResetSec;
-        s.phaseDuration = s.settings.roundResetSec;
-        this.emitEvent({ k: 'round', cIdx: -1, x: 0, y: 0, draw: true });
-        return;
+      if (aliveA > 0 && aliveB > 0) {
+        if (!allHumansEliminated) {
+          this.humanElimTimer = 0;
+          return;
+        }
+        this.humanElimTimer += dt;
+        if (this.humanElimTimer < 0.85) return;
+        this.humanElimTimer = 0;
+
+        const killsA = s.cycles.filter((c) => c.team === 'A').reduce((sum, c) => sum + c.kills, 0);
+        const killsB = s.cycles.filter((c) => c.team === 'B').reduce((sum, c) => sum + c.kills, 0);
+        winTeam =
+          aliveA !== aliveB
+            ? aliveA > aliveB
+              ? 'A'
+              : 'B'
+            : s.teamScores.A !== s.teamScores.B
+              ? s.teamScores.A > s.teamScores.B
+                ? 'A'
+                : 'B'
+              : killsA >= killsB
+                ? 'A'
+                : 'B';
+      } else {
+        this.humanElimTimer = 0;
+        if (aliveA === 0 && aliveB === 0) {
+          s.lastRoundDraw = true;
+          s.lastRoundWinnerIdx = null;
+          s.lastRoundWinnerTeam = null;
+          s.phase = 'round-over';
+          s.phaseTimer = s.settings.roundResetSec;
+          s.phaseDuration = s.settings.roundResetSec;
+          this.emitEvent({ k: 'round', cIdx: -1, x: 0, y: 0, draw: true });
+          return;
+        }
+        winTeam = aliveA > 0 ? 'A' : 'B';
       }
 
-      const winTeam: 'A' | 'B' = aliveA > 0 ? 'A' : 'B';
       s.teamScores[winTeam] += 1;
       for (const c of s.cycles) {
         if (c.team === winTeam) {
@@ -789,10 +821,25 @@ export class LightCycleSimulation {
     }
 
     // FFA modes: Classic Grid / Endless Tail / Hyper Speed
-    if (alive.length > 1) return;
+    let winner: CycleState | null = null;
+    if (alive.length > 1) {
+      if (!allHumansEliminated) {
+        this.humanElimTimer = 0;
+        return;
+      }
+      this.humanElimTimer += dt;
+      if (this.humanElimTimer < 0.85) return;
+      this.humanElimTimer = 0;
+      winner =
+        [...alive].sort(
+          (a, b) => b.roundsWon - a.roundsWon || b.kills - a.kills || b.matchScore - a.matchScore
+        )[0] ?? null;
+    } else {
+      this.humanElimTimer = 0;
+      winner = alive.length === 1 ? alive[0] : null;
+    }
 
-    if (alive.length === 1) {
-      const winner = alive[0];
+    if (winner) {
       winner.roundsWon += 1;
       winner.matchScore += 100;
       s.lastRoundDraw = false;

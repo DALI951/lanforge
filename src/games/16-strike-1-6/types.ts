@@ -116,6 +116,14 @@ export interface PlayerState {
   botReactionTimer?: number;
   botBurstTimer?: number;
   botRole?: 'rushA' | 'rushB' | 'mid' | 'defendA' | 'defendB' | 'roam';
+  botPath?: Array<{ x: number; y: number }>;
+  botPathIdx?: number;
+  botRepathTimer?: number;
+  botStuckTimer?: number;
+  botLastX?: number;
+  botLastY?: number;
+  botRoamX?: number;
+  botRoamY?: number;
 }
 
 export type BombStatus = 'carried' | 'dropped' | 'planted' | 'exploded' | 'defused';

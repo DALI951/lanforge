@@ -110,6 +110,7 @@ export class PropHuntSimulation {
   private lastTickSecond = -1;
   private onEvent?: (ev: EventPacket) => void;
   private preferHostRole: 'auto' | 'seeker' | 'hider' = 'auto';
+  private humanElimTimer = 0;
 
   constructor(config: GameConfig, lobbyPlayers: LobbyPlayer[], onEvent?: (ev: EventPacket) => void) {
     this.config = { ...config };
@@ -262,6 +263,7 @@ export class PropHuntSimulation {
     this.inputs.clear();
     this.lastActionSeq.clear();
     this.lastTickSecond = -1;
+    this.humanElimTimer = 0;
     this.phase = 'hide';
     this.phaseLeft = this.config.hideSeconds;
 
@@ -569,13 +571,30 @@ export class PropHuntSimulation {
       // Check victory conditions: all hiders caught OR all seekers disconnected!
       const aliveHiders = this.players.filter((p) => p.role === 'hider' && p.alive).length;
       if (aliveHiders === 0) {
+        this.humanElimTimer = 0;
         this.finishRound('seekers', 'All hidden props were scanned and tagged!');
       } else {
         const activeSeekers = this.players.filter(
           (p) => (p.role === 'seeker' && p.alive) || p.respawnTimer > 0
         ).length;
         if (activeSeekers === 0) {
+          this.humanElimTimer = 0;
           this.finishRound('hiders', 'All Seekers disconnected — Hiders win by default!');
+        } else {
+          // If all participating human players are permanently caught (not active & not respawning in Infection), wrap up cleanly
+          const roundHumans = this.players.filter((p) => !p.isBot && p.originalRole !== 'spectator');
+          const activeHumans = roundHumans.filter(
+            (p) => (p.alive && p.role !== 'spectator') || p.respawnTimer > 0
+          );
+          if (roundHumans.length > 0 && activeHumans.length === 0) {
+            this.humanElimTimer += dt;
+            if (this.humanElimTimer >= 0.9) {
+              this.humanElimTimer = 0;
+              this.finishRound('seekers', 'All players caught! Seekers claim the round.');
+            }
+          } else {
+            this.humanElimTimer = 0;
+          }
         }
       }
     }

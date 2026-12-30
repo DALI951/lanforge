@@ -112,6 +112,7 @@ export class SkyFallSimulation {
   private lastSentTileChars: string[] = new Array(TOTAL_TILES).fill('0');
   private forceFullTileSync = true;
   private lastCountdownBeep = 4;
+  private humanElimTimer = 0;
 
   constructor(room: ActiveRoomState) {
     this.settings = parseSettings(room);
@@ -240,6 +241,7 @@ export class SkyFallSimulation {
     this.roundWinnerId = null;
     this.roundWinnerName = null;
     this.lastCountdownBeep = 4;
+    this.humanElimTimer = 0;
 
     // Reset all hex tiles to intact
     this.tileStates.fill(0);
@@ -336,7 +338,7 @@ export class SkyFallSimulation {
     this.stepPlayers(clampedDt);
     this.resolvePlayerCollisions();
     this.checkLaserHits();
-    this.checkRoundEnd();
+    this.checkRoundEnd(clampedDt);
   }
 
   private stepLasers(dt: number): void {
@@ -737,7 +739,7 @@ export class SkyFallSimulation {
     }
   }
 
-  private checkRoundEnd(): void {
+  private checkRoundEnd(dt: number): void {
     let aliveCount = 0;
     let lastAlive: SimPlayer | null = null;
     for (let i = 0; i < this.players.length; i++) {
@@ -748,8 +750,12 @@ export class SkyFallSimulation {
     }
 
     const total = this.players.length;
-    if ((total > 1 && aliveCount <= 1) || (total === 1 && aliveCount === 0)) {
-      let winner = lastAlive;
+    const normalEnd = (total > 1 && aliveCount <= 1) || (total === 1 && aliveCount === 0);
+
+    let winner: SimPlayer | null = null;
+    if (normalEnd) {
+      this.humanElimTimer = 0;
+      winner = lastAlive;
       if (!winner) {
         // Pick whoever survived longest
         let bestTime = -1;
@@ -760,23 +766,46 @@ export class SkyFallSimulation {
           }
         }
       }
-
-      if (winner) {
-        winner.crowns += 1;
-        this.roundWinnerId = winner.id;
-        this.roundWinnerName = winner.name;
-        if (winner.crowns >= this.settings.roundsToWin) {
-          this.matchWinnerId = winner.id;
-          this.matchWinnerName = winner.name;
-          this.pushSfx('victory');
-        } else {
-          this.pushSfx('crown');
-        }
+    } else if (total > 1 && aliveCount > 1) {
+      const humans = this.players.filter((p) => !p.isBot);
+      const aliveHumans = humans.filter((p) => p.alive);
+      if (humans.length > 0 && aliveHumans.length === 0) {
+        this.humanElimTimer += dt;
+        if (this.humanElimTimer < 0.9) return;
+        this.humanElimTimer = 0;
+        const aliveBots = this.players
+          .filter((p) => p.alive)
+          .sort(
+            (a, b) =>
+              b.layer - a.layer ||
+              b.crowns - a.crowns ||
+              b.tilesBroken - a.tilesBroken
+          );
+        winner = aliveBots[0] ?? lastAlive;
+      } else {
+        this.humanElimTimer = 0;
+        return;
       }
-
-      this.phase = 'round_over';
-      this.timer = 3.1;
+    } else {
+      this.humanElimTimer = 0;
+      return;
     }
+
+    if (winner) {
+      winner.crowns += 1;
+      this.roundWinnerId = winner.id;
+      this.roundWinnerName = winner.name;
+      if (winner.crowns >= this.settings.roundsToWin) {
+        this.matchWinnerId = winner.id;
+        this.matchWinnerName = winner.name;
+        this.pushSfx('victory');
+      } else {
+        this.pushSfx('crown');
+      }
+    }
+
+    this.phase = 'round_over';
+    this.timer = 3.1;
   }
 
   private pushSfx(key: SfxKey): void {

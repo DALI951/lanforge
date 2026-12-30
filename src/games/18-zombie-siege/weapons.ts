@@ -16,7 +16,7 @@ export interface WeaponDef {
   pellets: number;
   spreadRad: number;
   projSpeed: number;
-  pierce: number; // 0 = single target, >0 penetrates
+  pierce: number;
   knockback: number;
   burnDps: number;
   aoeRadius: number;
@@ -26,7 +26,7 @@ export interface WeaponDef {
   desc: string;
 }
 
-export const WEAPON_ORDER: WeaponId[] = ['pistol', 'shotgun', 'rifle', 'railgun', 'plasma'];
+export const WEAPON_ORDER: WeaponId[] = ['pistol', 'shotgun', 'rifle', 'railgun', 'plasma', 'minigun'];
 
 export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
   pistol: {
@@ -35,24 +35,24 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'M9 Tactical',
     shortName: 'Pistol',
     cost: 0,
-    upgradeCost: 250,
+    upgradeCost: 240,
     ammoCost: 0,
-    damage: 28,
-    fireRate: 4.5,
+    damage: 30,
+    fireRate: 4.8,
     magSize: 12,
-    maxReserve: -1, // infinite reserve
-    reloadSec: 1.05,
+    maxReserve: -1,
+    reloadSec: 1.0,
     pellets: 1,
-    spreadRad: 0.04,
-    projSpeed: 980,
+    spreadRad: 0.035,
+    projSpeed: 1020,
     pierce: 0,
-    knockback: 45,
+    knockback: 48,
     burnDps: 0,
     aoeRadius: 0,
     isBeam: false,
     color: '#FDE68A',
     sfx: 'pistol',
-    desc: 'Reliable sidearm with infinite reserve ammo.'
+    desc: 'Crisp sidearm with infinite reserve ammo.'
   },
   shotgun: {
     id: 'shotgun',
@@ -62,22 +62,22 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     cost: 350,
     upgradeCost: 420,
     ammoCost: 70,
-    damage: 22,
-    fireRate: 1.35,
+    damage: 24,
+    fireRate: 1.4,
     magSize: 8,
-    maxReserve: 56,
-    reloadSec: 1.65,
+    maxReserve: 64,
+    reloadSec: 1.6,
     pellets: 7,
-    spreadRad: 0.28,
-    projSpeed: 860,
+    spreadRad: 0.27,
+    projSpeed: 880,
     pierce: 0,
-    knockback: 145,
+    knockback: 155,
     burnDps: 0,
     aoeRadius: 0,
     isBeam: false,
     color: '#FDBA74',
     sfx: 'shotgun',
-    desc: '7-pellet spread blast with heavy knockback.'
+    desc: '7-pellet spread blast with massive knockback.'
   },
   rifle: {
     id: 'rifle',
@@ -87,22 +87,22 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     cost: 600,
     upgradeCost: 550,
     ammoCost: 90,
-    damage: 29,
-    fireRate: 9.2,
+    damage: 31,
+    fireRate: 9.5,
     magSize: 32,
-    maxReserve: 224,
-    reloadSec: 1.5,
+    maxReserve: 256,
+    reloadSec: 1.45,
     pellets: 1,
-    spreadRad: 0.075,
-    projSpeed: 1120,
+    spreadRad: 0.068,
+    projSpeed: 1160,
     pierce: 0,
-    knockback: 38,
+    knockback: 42,
     burnDps: 0,
     aoeRadius: 0,
     isBeam: false,
     color: '#6EE7B7',
     sfx: 'rifle',
-    desc: 'High-RPM automatic rifle for sustained horde DPS.'
+    desc: 'High-RPM automatic rifle for sustained perimeter defense.'
   },
   railgun: {
     id: 'railgun',
@@ -112,22 +112,22 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     cost: 950,
     upgradeCost: 750,
     ammoCost: 120,
-    damage: 145,
-    fireRate: 1.15,
+    damage: 160,
+    fireRate: 1.2,
     magSize: 6,
-    maxReserve: 36,
-    reloadSec: 1.9,
+    maxReserve: 42,
+    reloadSec: 1.85,
     pellets: 1,
-    spreadRad: 0.005,
-    projSpeed: 1800,
-    pierce: 10,
-    knockback: 110,
+    spreadRad: 0.004,
+    projSpeed: 1900,
+    pierce: 12,
+    knockback: 120,
     burnDps: 0,
     aoeRadius: 0,
     isBeam: true,
     color: '#38BDF8',
     sfx: 'railgun',
-    desc: 'Hyper-velocity beam that pierces entire lines of zombies.'
+    desc: 'Anti-material beam that slices straight through hordes & walls.'
   },
   plasma: {
     id: 'plasma',
@@ -137,33 +137,58 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     cost: 1200,
     upgradeCost: 900,
     ammoCost: 140,
-    damage: 26,
+    damage: 28,
     fireRate: 11.5,
     magSize: 60,
-    maxReserve: 300,
-    reloadSec: 2.0,
+    maxReserve: 360,
+    reloadSec: 1.95,
     pellets: 1,
-    spreadRad: 0.16,
-    projSpeed: 540,
+    spreadRad: 0.15,
+    projSpeed: 570,
     pierce: 2,
-    knockback: 22,
-    burnDps: 24,
-    aoeRadius: 56,
+    knockback: 24,
+    burnDps: 28,
+    aoeRadius: 60,
     isBeam: false,
     color: '#FB7185',
     sfx: 'plasma',
-    desc: 'Incendiary plasma stream with AoE splash and burn DoT.'
+    desc: 'Incendiary plasma stream with AoE splash & burn DoT.'
+  },
+  minigun: {
+    id: 'minigun',
+    slot: 6,
+    name: 'Vulcan Minigun',
+    shortName: 'Vulcan',
+    cost: 1550,
+    upgradeCost: 1100,
+    ammoCost: 160,
+    damage: 25,
+    fireRate: 16.5,
+    magSize: 120,
+    maxReserve: 600,
+    reloadSec: 2.35,
+    pellets: 1,
+    spreadRad: 0.13,
+    projSpeed: 1220,
+    pierce: 1,
+    knockback: 54,
+    burnDps: 0,
+    aoeRadius: 0,
+    isBeam: false,
+    color: '#F59E0B',
+    sfx: 'minigun',
+    desc: '16.5 RPS rotary shredder with piercing rounds & 120-drum mag.'
   }
 };
 
 export function getWeaponDamage(id: WeaponId, level: number): number {
   const base = WEAPON_DEFS[id].damage;
-  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.35));
+  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.36));
 }
 
 export function getWeaponMagSize(id: WeaponId, level: number): number {
   const base = WEAPON_DEFS[id].magSize;
-  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.2));
+  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.22));
 }
 
 export function getWeaponUpgradeCost(id: WeaponId, currentLevel: number): number {

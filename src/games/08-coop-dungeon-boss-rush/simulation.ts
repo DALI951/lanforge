@@ -118,6 +118,7 @@ export class DungeonSimulation {
   private inputs = new Map<string, HeroInput>();
   private extraAiCount = 0;
   private frostHitCooldowns = new Map<string, number>();
+  private humanWipeTimer = 0;
 
   constructor(cfg: SimConfig) {
     this.init(cfg, false);
@@ -145,6 +146,7 @@ export class DungeonSimulation {
     this.zones = [];
     this.fxQueue = [];
     this.frostHitCooldowns.clear();
+    this.humanWipeTimer = 0;
 
     // Preserve previous class choice on rematch if same player id
     const prevClasses = new Map<string, HeroClassId>();
@@ -368,6 +370,7 @@ export class DungeonSimulation {
     this.teles = [];
     this.zones = [];
     this.frostHitCooldowns.clear();
+    this.humanWipeTimer = 0;
 
     const def = BOSS_LIST[this.bossIdx];
     const pCount = Math.max(1, this.heroes.length);
@@ -574,23 +577,60 @@ export class DungeonSimulation {
     // 8. Check Boss Kill / Raid Clear
     if (this.bosses.length > 0 && this.bosses.every((b) => !b.alive)) {
       const isLastBoss = this.bossIdx === BOSS_LIST.length - 1;
+      const humans = this.heroes.filter((h) => !h.isBot);
+      const allHumansPermaDead =
+        this.mode === 'Hardcore One-Life' &&
+        humans.length > 0 &&
+        humans.every((h) => h.status === 'dead');
+
       if (isLastBoss && this.mode !== 'Endless Ascension') {
         this.phase = 'victory';
         this.emitSfx('victory');
         this.emitShake(14);
         this.fxQueue.push({ t: 'burst', x: ARENA_W * 0.5, y: ARENA_H * 0.4, c: '#FDE68A', n: 45 });
+      } else if (allHumansPermaDead) {
+        this.phase = 'defeat';
+        this.emitSfx('defeat');
+        this.emitShake(12);
       } else {
         this.enterRelicDraft();
       }
       return;
     }
 
-    // 9. Check Party Wipe
+    // 9. Check Party Wipe (or all humans permanently dead / unrevivable by remaining AI)
     const anyAlive = this.heroes.some((h) => h.status === 'alive');
     if (!anyAlive) {
+      this.humanWipeTimer = 0;
       this.phase = 'defeat';
       this.emitSfx('defeat');
       this.emitShake(12);
+      return;
+    }
+
+    const humans = this.heroes.filter((h) => !h.isBot);
+    const anyHumanAlive = humans.some((h) => h.status === 'alive');
+    if (humans.length > 0 && !anyHumanAlive) {
+      const anyHumanDowned = humans.some((h) => h.status === 'downed');
+      const aliveBots = this.heroes.filter((h) => h.isBot && h.status === 'alive');
+      const canBotReviveHuman =
+        anyHumanDowned &&
+        aliveBots.length > 0 &&
+        (this.revivesLeft > 0 || aliveBots.some((b) => b.classId === 'healer'));
+
+      if (!canBotReviveHuman) {
+        this.humanWipeTimer += dt;
+        if (this.humanWipeTimer >= 0.9) {
+          this.humanWipeTimer = 0;
+          this.phase = 'defeat';
+          this.emitSfx('defeat');
+          this.emitShake(12);
+        }
+      } else {
+        this.humanWipeTimer = 0;
+      }
+    } else {
+      this.humanWipeTimer = 0;
     }
   }
 

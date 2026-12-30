@@ -86,6 +86,7 @@ export class ArtillerySimulation {
   private callbacks: SimCallbacks;
   private winnerBroadcast = false;
   private postShotWait = 0;
+  private humanElimTimer = 0;
   private drillTickMap: Record<number, number> = {};
 
   constructor(room: ActiveRoomState, callbacks: SimCallbacks, seedOverride?: number) {
@@ -685,7 +686,14 @@ export class ArtillerySimulation {
     } else if (this.phase === 'aiming') {
       const active = this.getActiveTank();
       if (!active || !active.alive) {
-        this.advanceTurn();
+        const humans = this.tanks.filter((t) => !t.isBot);
+        const aliveHumans = humans.filter((t) => t.alive);
+        if (humans.length > 0 && aliveHumans.length === 0) {
+          this.phase = 'post_shot';
+          this.postShotWait = 0.85;
+        } else {
+          this.advanceTurn();
+        }
       } else {
         this.turnTimer -= safeDt;
         if (active.isBot) {
@@ -726,6 +734,26 @@ export class ArtillerySimulation {
           this.advanceTurn();
         }
       }
+    }
+
+    // If all human players died during aiming/turn_intro/simultaneous_aim (e.g. rising water or bot turn), conclude cleanly after a short beat
+    if (
+      !this.winnerBroadcast &&
+      (this.phase === 'turn_intro' || this.phase === 'aiming' || this.phase === 'simultaneous_aim')
+    ) {
+      const humans = this.tanks.filter((t) => !t.isBot);
+      const aliveHumans = humans.filter((t) => t.alive);
+      if (humans.length > 0 && aliveHumans.length === 0) {
+        this.humanElimTimer += safeDt;
+        if (this.humanElimTimer >= 0.85) {
+          this.humanElimTimer = 0;
+          this.checkVictory();
+        }
+      } else {
+        this.humanElimTimer = 0;
+      }
+    } else {
+      this.humanElimTimer = 0;
     }
 
     this.updateCamera(safeDt);
@@ -1409,6 +1437,9 @@ export class ArtillerySimulation {
   private checkVictory(): boolean {
     if (this.winnerBroadcast) return true;
     const alive = this.tanks.filter((t) => t.alive);
+    const humans = this.tanks.filter((t) => !t.isBot);
+    const aliveHumans = alive.filter((t) => !t.isBot);
+    const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
 
     if (this.config.mode === 'Team War') {
       const aAlive = alive.filter((t) => t.team === 'A');
@@ -1421,6 +1452,32 @@ export class ArtillerySimulation {
         this.finishMatch(label, winnerTeam);
         return true;
       }
+      if (allHumansEliminated) {
+        const aHp = aAlive.reduce((sum, t) => sum + t.hp, 0);
+        const bHp = bAlive.reduce((sum, t) => sum + t.hp, 0);
+        const aKills = this.tanks.filter((t) => t.team === 'A').reduce((sum, t) => sum + t.kills, 0);
+        const bKills = this.tanks.filter((t) => t.team === 'B').reduce((sum, t) => sum + t.kills, 0);
+        const aDmg = this.tanks.filter((t) => t.team === 'A').reduce((sum, t) => sum + t.damageDealt, 0);
+        const bDmg = this.tanks.filter((t) => t.team === 'B').reduce((sum, t) => sum + t.damageDealt, 0);
+        const winnerTeam: TeamId =
+          aAlive.length !== bAlive.length
+            ? aAlive.length > bAlive.length
+              ? 'A'
+              : 'B'
+            : aHp !== bHp
+              ? aHp > bHp
+                ? 'A'
+                : 'B'
+              : aKills !== bKills
+                ? aKills > bKills
+                  ? 'A'
+                  : 'B'
+                : aDmg >= bDmg
+                  ? 'A'
+                  : 'B';
+        this.finishMatch(winnerTeam === 'A' ? 'TEAM A VICTORY!' : 'TEAM B VICTORY!', winnerTeam);
+        return true;
+      }
       return false;
     }
 
@@ -1428,6 +1485,15 @@ export class ArtillerySimulation {
       const winner = alive[0];
       const label = winner ? `${winner.name.toUpperCase()} WINS!` : 'DRAW — TOTAL CARNAGE!';
       this.finishMatch(label, winner?.team ?? null);
+      return true;
+    }
+
+    if (allHumansEliminated) {
+      const leader = [...alive].sort(
+        (a, b) => b.kills - a.kills || b.hp - a.hp || b.damageDealt - a.damageDealt
+      )[0];
+      const label = leader ? `${leader.name.toUpperCase()} WINS!` : 'DRAW — TOTAL CARNAGE!';
+      this.finishMatch(label, leader?.team ?? null);
       return true;
     }
     return false;

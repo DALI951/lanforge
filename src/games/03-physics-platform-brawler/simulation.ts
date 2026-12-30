@@ -37,6 +37,7 @@ const FIGHTER_W = 24;
 const FIGHTER_H = 44;
 const MAX_FALL_SPEED = 1180;
 const BEST_WAVE_KEY = 'lanforge_brawler_best_wave_v1';
+const humanElimTimers = new WeakMap<WorldState, number>();
 
 const BOT_NAMES = [
   'Volt', 'Scrap', 'Mochi', 'Kestrel', 'Zesty', 'Bumper', 'Fizz', 'Rivet', 'Nova'
@@ -368,6 +369,7 @@ export function createInitialWorld(
   if (mode !== 'Weapon Roulette') {
     spawnCrate(world, 2);
   }
+  humanElimTimers.set(world, 0);
   emit(world, { kind: 'sfx', sfx: 'roundStart', gain: 0.9 });
   return world;
 }
@@ -811,6 +813,7 @@ export function startNextRound(world: WorldState, forceArenaIndex?: number): voi
   if (world.mode !== 'Weapon Roulette') {
     spawnCrate(world, 2);
   }
+  humanElimTimers.set(world, 0);
   emit(world, { kind: 'sfx', sfx: 'roundStart', gain: 0.9 });
 }
 
@@ -2687,7 +2690,7 @@ function concludeRound(world: WorldState, winner: FighterState | null): void {
   }
 }
 
-function checkWinConditions(world: WorldState): void {
+function checkWinConditions(world: WorldState, dt: number): void {
   if (world.phase !== 'playing') return;
 
   if (world.mode === 'Solo Tower') {
@@ -2715,7 +2718,29 @@ function checkWinConditions(world: WorldState): void {
 
   const alive = world.fighters.filter((f) => f.alive);
   if (alive.length <= 1) {
+    humanElimTimers.set(world, 0);
     concludeRound(world, alive[0] ?? null);
+    return;
+  }
+
+  const humans = world.fighters.filter((f) => !f.isBot);
+  const aliveHumans = alive.filter((f) => !f.isBot);
+  if (humans.length > 0 && aliveHumans.length === 0) {
+    const nextTimer = (humanElimTimers.get(world) ?? 0) + dt;
+    humanElimTimers.set(world, nextTimer);
+    if (nextTimer >= 0.9) {
+      humanElimTimers.set(world, 0);
+      const leader = [...alive].sort(
+        (a, b) =>
+          b.wins - a.wins ||
+          b.kills - a.kills ||
+          b.hp - a.hp ||
+          b.damageDealt - a.damageDealt
+      )[0];
+      concludeRound(world, leader ?? alive[0] ?? null);
+    }
+  } else {
+    humanElimTimers.set(world, 0);
   }
 }
 
@@ -2785,7 +2810,7 @@ export function stepWorld(
   updateProjectiles(world, dt);
   updateCrates(world, dt);
   updateCrownAndModes(world, dt);
-  checkWinConditions(world);
+  checkWinConditions(world, dt);
 }
 
 /* ---------------- Compact Wire Snapshot Serialization ---------------- */

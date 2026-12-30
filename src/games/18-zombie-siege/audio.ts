@@ -45,11 +45,11 @@ class ZombieAudio {
 
     const nowMs = performance.now();
     const minGap =
-      key === 'rifle' || key === 'plasma' || key === 'turret' || key === 'hit'
-        ? 45
+      key === 'rifle' || key === 'plasma' || key === 'minigun' || key === 'turret' || key === 'hit'
+        ? 42
         : key === 'kill'
-          ? 55
-          : 30;
+          ? 52
+          : 28;
     const prev = this.lastPlayed.get(key) ?? 0;
     if (nowMs - prev < minGap) return;
     this.lastPlayed.set(key, nowMs);
@@ -68,6 +68,10 @@ class ZombieAudio {
         case 'rifle':
           this.tone(ctx, t, 'square', 300, 95, 0.06, 0.11);
           this.noise(ctx, t, 0.045, 0.11, 2200);
+          break;
+        case 'minigun':
+          this.tone(ctx, t, 'sawtooth', 220, 78, 0.048, 0.12);
+          this.noise(ctx, t, 0.04, 0.13, 1800);
           break;
         case 'railgun':
           this.tone(ctx, t, 'sawtooth', 1250, 180, 0.24, 0.18);
@@ -94,6 +98,17 @@ class ZombieAudio {
         case 'explode':
           this.tone(ctx, t, 'sawtooth', 120, 28, 0.36, 0.26);
           this.noise(ctx, t, 0.34, 0.26, 650);
+          break;
+        case 'grenade':
+          this.tone(ctx, t, 'sine', 340, 560, 0.09, 0.09);
+          break;
+        case 'nuke':
+          this.tone(ctx, t, 'sawtooth', 140, 22, 0.72, 0.3);
+          this.noise(ctx, t, 0.65, 0.28, 520);
+          break;
+        case 'pickup':
+          this.tone(ctx, t, 'sine', 520, 780, 0.07, 0.12);
+          this.tone(ctx, t + 0.065, 'sine', 780, 1180, 0.12, 0.14);
           break;
         case 'spit':
           this.tone(ctx, t, 'sine', 420, 680, 0.09, 0.08);

@@ -111,6 +111,7 @@ export class BlastGridSimulation {
   private pendingEvents: SimEvent[] = [];
   private roundSeed = Date.now() & 0xfffffff;
   private lastSentFull = false;
+  private humanElimTimer = 0;
 
   constructor(configs: PlayerConfig[], settings: BlastGridSettings) {
     this.configs = configs;
@@ -255,6 +256,7 @@ export class BlastGridSimulation {
 
     this.inputs.clear();
     this.lastSentFull = false;
+    this.humanElimTimer = 0;
     this.emit({ kind: 'countdown', power: 3, text: '3' });
   }
 
@@ -407,7 +409,7 @@ export class BlastGridSimulation {
     }
 
     // 8. Check win / draw condition
-    this.checkRoundEnd();
+    this.checkRoundEnd(dt);
   }
 
   private updateLivingPlayer(p: PlayerEntity, input: PlayerInputState, dt: number): void {
@@ -1214,27 +1216,59 @@ export class BlastGridSimulation {
     }
   }
 
-  private checkRoundEnd(): void {
+  private checkRoundEnd(dt: number): void {
     const alive = this.players.filter((p) => p.alive);
+    const humans = this.players.filter((p) => !p.isBot);
+    const aliveHumans = alive.filter((p) => !p.isBot);
+    const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
     const isTeamMode = this.settings.mode === 'Team Blast';
 
     if (isTeamMode) {
       const aliveA = alive.filter((p) => p.team === 'A');
       const aliveB = alive.filter((p) => p.team === 'B');
-      if (aliveA.length > 0 && aliveB.length > 0) return;
-
       let winnerTeam: 'A' | 'B' | null = null;
       let isDraw = false;
-      if (aliveA.length > 0) {
-        winnerTeam = 'A';
+
+      if (aliveA.length > 0 && aliveB.length > 0) {
+        if (!allHumansEliminated) {
+          this.humanElimTimer = 0;
+          return;
+        }
+        this.humanElimTimer += dt;
+        if (this.humanElimTimer < 0.9) return;
+        this.humanElimTimer = 0;
+
+        const killsA = this.players.filter((p) => p.team === 'A').reduce((sum, p) => sum + p.kills, 0);
+        const killsB = this.players.filter((p) => p.team === 'B').reduce((sum, p) => sum + p.kills, 0);
+        winnerTeam =
+          aliveA.length !== aliveB.length
+            ? aliveA.length > aliveB.length
+              ? 'A'
+              : 'B'
+            : this.teamWins.A !== this.teamWins.B
+              ? this.teamWins.A > this.teamWins.B
+                ? 'A'
+                : 'B'
+              : killsA >= killsB
+                ? 'A'
+                : 'B';
+      } else {
+        this.humanElimTimer = 0;
+        if (aliveA.length > 0) {
+          winnerTeam = 'A';
+        } else if (aliveB.length > 0) {
+          winnerTeam = 'B';
+        } else {
+          isDraw = true;
+        }
+      }
+
+      if (winnerTeam === 'A') {
         this.teamWins.A++;
         this.players.filter((p) => p.team === 'A').forEach((p) => p.wins++);
-      } else if (aliveB.length > 0) {
-        winnerTeam = 'B';
+      } else if (winnerTeam === 'B') {
         this.teamWins.B++;
         this.players.filter((p) => p.team === 'B').forEach((p) => p.wins++);
-      } else {
-        isDraw = true;
       }
 
       const isMatchOver =
@@ -1259,10 +1293,27 @@ export class BlastGridSimulation {
     }
 
     // Free-for-All / Solo / Sudden Death Chaos
-    if (this.players.length > 1 && alive.length > 1) return;
-    if (this.players.length === 1 && alive.length === 1) return; // keep alive if somehow 1 bomber total
+    let winner: PlayerEntity | null = null;
+    if (this.players.length > 1 && alive.length > 1) {
+      if (!allHumansEliminated) {
+        this.humanElimTimer = 0;
+        return;
+      }
+      this.humanElimTimer += dt;
+      if (this.humanElimTimer < 0.9) return;
+      this.humanElimTimer = 0;
+      winner =
+        [...alive].sort(
+          (a, b) => b.wins - a.wins || b.kills - a.kills || b.cratesBroken - a.cratesBroken
+        )[0] ?? null;
+    } else if (this.players.length === 1 && alive.length === 1) {
+      this.humanElimTimer = 0;
+      return; // keep alive if somehow 1 bomber total
+    } else {
+      this.humanElimTimer = 0;
+      winner = alive.length === 1 ? alive[0] : null;
+    }
 
-    const winner = alive.length === 1 ? alive[0] : null;
     if (winner) {
       winner.wins++;
       winner.survivedRounds++;

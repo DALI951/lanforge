@@ -186,6 +186,7 @@ export class HeistCrewSimulation {
 
   private banner = 'INFILTRATE BANK • HACK TERMINALS & DRILL THE VAULT';
   private bannerTimer = 4.5;
+  private humanDownedUnrescuedTimer = 0;
 
   private players = new Map<string, SimPlayer>();
   private guards: SimGuard[] = [];
@@ -230,6 +231,7 @@ export class HeistCrewSimulation {
     this.swatSpawnTimer = this.mode === 'Loud Assault' ? 8 : 14;
     this.nextGuardId = 100;
     this.fxQueue = [];
+    this.humanDownedUnrescuedTimer = 0;
 
     this.banner =
       this.mode === 'Loud Assault'
@@ -767,13 +769,34 @@ export class HeistCrewSimulation {
       }
     }
 
-    // 9. Check Lose Condition (all crew downed)
+    // 9. Check Lose Condition (all crew downed, or all humans downed with no AI rescue succeeding)
     const standing = playerList.filter((p) => !p.downed);
     if (standing.length === 0 && playerList.length > 0) {
+      this.humanDownedUnrescuedTimer = 0;
       this.phase = 'failed';
       this.banner = 'CREW BUSTED • EVERYONE DOWN!';
       this.fxQueue.push({ t: 'sfx', k: 'fail' });
       return;
+    }
+
+    const humans = playerList.filter((p) => !p.isBot);
+    const standingHumans = humans.filter((p) => !p.downed);
+    if (humans.length > 0 && standingHumans.length === 0) {
+      const anyBeingRevived = humans.some((h) => h.reviveProg > 0);
+      if (anyBeingRevived) {
+        this.humanDownedUnrescuedTimer = 0;
+      } else {
+        this.humanDownedUnrescuedTimer += dt;
+        if (this.humanDownedUnrescuedTimer >= 16) {
+          this.humanDownedUnrescuedTimer = 0;
+          this.phase = 'failed';
+          this.banner = 'CREW BUSTED • NO RESCUE POSSIBLE!';
+          this.fxQueue.push({ t: 'sfx', k: 'fail' });
+          return;
+        }
+      }
+    } else {
+      this.humanDownedUnrescuedTimer = 0;
     }
 
     // 10. Check Escape / Victory Condition

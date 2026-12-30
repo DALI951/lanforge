@@ -2,9 +2,11 @@ import type { ActiveRoomState, LobbyPlayer } from '@shared/types';
 import { strikeAudio } from './audio';
 import {
   castWallRay,
+  findGridPath,
   getMap,
   getSiteAt,
   hasLineOfSight,
+  isSolidTile,
   resolvePlayerCollision,
   type TacticalMap
 } from './maps';
@@ -78,6 +80,8 @@ export class StrikeEngine {
   private snapSeq = 0;
   private netAccum = 0;
   private footstepAccum = 0;
+  private noHumanTimer = 0;
+  private tAttackSite: 'A' | 'B' = 'A';
   private remoteTargets = new Map<string, { x: number; y: number; z: number; yaw: number; pitch: number }>();
 
   public input: LocalInputState = {
@@ -308,6 +312,8 @@ export class StrikeEngine {
     this.tracers = [];
     this.particles = [];
     this.bomb = this.createEmptyBomb();
+    this.noHumanTimer = 0;
+    this.tAttackSite = Math.random() < 0.5 ? 'A' : 'B';
 
     const isDefusal = this.mode === 'Bomb Defusal 5v5';
     this.phase = isDefusal ? 'freeze' : 'live';
@@ -345,11 +351,13 @@ export class StrikeEngine {
       }
     }
 
-    // Bots buy gear at round start
+    // Bots buy gear & receive coordinated roles at round start
+    let ctRoleIdx = 0;
+    let tEscortIdx = 0;
     for (const p of this.players) {
       if (p.isBot) {
         this.botBuyGear(p);
-        this.assignBotRole(p);
+        this.assignBotRole(p, p.team === 'CT' ? ctRoleIdx++ : tEscortIdx++);
       }
     }
   }
@@ -392,6 +400,14 @@ export class StrikeEngine {
     p.muzzleFlash = 0;
     p.hasBomb = false;
     p.spottedTimer = 0;
+    p.botPath = [];
+    p.botPathIdx = 0;
+    p.botRepathTimer = Math.random() * 0.35;
+    p.botStuckTimer = 0;
+    p.botLastX = p.x;
+    p.botLastY = p.y;
+    p.botRoamX = undefined;
+    p.botRoamY = undefined;
 
     if (!preserveLoadout) {
       p.armor = 100;
@@ -761,6 +777,10 @@ export class StrikeEngine {
         this.bomb.status = 'carried';
         this.bomb.carrierId = p.id;
         p.hasBomb = true;
+        if (p.isBot && p.botRole !== 'rushA' && p.botRole !== 'rushB') {
+          p.botRole = this.tAttackSite === 'A' ? 'rushA' : 'rushB';
+        }
+        this.invalidateBotPaths();
       }
 
       // Keep carried bomb coords synced
@@ -778,7 +798,7 @@ export class StrikeEngine {
     // Bomb plant / defuse / fuse logic
     if (this.mode === 'Bomb Defusal 5v5' && this.phase === 'live') {
       this.stepBombLogic(dt);
-      this.checkDefusalElimination();
+      this.checkDefusalElimination(dt);
     }
 
     // Grenades & Smokes
@@ -849,6 +869,7 @@ export class StrikeEngine {
           this.bannerText = `BOMB PLANTED AT SITE ${site}`;
           this.bannerSub = 'Counter-Terrorists have 35 seconds to defuse!';
           this.emitSound('bomb-beep');
+          this.invalidateBotPaths();
         }
       }
     }
@@ -913,19 +934,54 @@ export class StrikeEngine {
     }
   }
 
-  private checkDefusalElimination(): void {
+  private checkDefusalElimination(dt: number): void {
     if (this.phase !== 'live') return;
     let ctAlive = 0;
     let tAlive = 0;
+    let hasHuman = false;
+    let aliveHumans = 0;
     for (const p of this.players) {
+      if (!p.isBot) {
+        hasHuman = true;
+        if (p.alive) aliveHumans++;
+      }
       if (!p.alive) continue;
       if (p.team === 'CT') ctAlive++;
       else if (p.team === 'T') tAlive++;
     }
     if (ctAlive === 0) {
+      this.noHumanTimer = 0;
       this.endDefusalRound('T', 'TERRORISTS ELIMINATED ALL CTs');
-    } else if (tAlive === 0 && this.bomb.status !== 'planted') {
+      return;
+    }
+    if (tAlive === 0 && this.bomb.status !== 'planted') {
+      this.noHumanTimer = 0;
       this.endDefusalRound('CT', 'COUNTER-TERRORISTS ELIMINATED ALL Ts');
+      return;
+    }
+
+    // If humans are in the match and all humans are dead, finish the round after a brief 1.2s beat
+    if (hasHuman && aliveHumans === 0) {
+      this.noHumanTimer += dt;
+      if (this.noHumanTimer >= 1.2) {
+        this.noHumanTimer = 0;
+        const winner: 'CT' | 'T' =
+          tAlive > ctAlive
+            ? 'T'
+            : ctAlive > tAlive
+              ? 'CT'
+              : this.bomb.status === 'planted' && tAlive > 0
+                ? 'T'
+                : 'CT';
+        this.endDefusalRound(
+          winner,
+          winner === 'T'
+            ? 'ALL PLAYERS DOWN — TERRORISTS CLAIM ROUND'
+            : 'ALL PLAYERS DOWN — COUNTER-TERRORISTS CLAIM ROUND'
+        );
+      }
+    } else {
+      this.noHumanTimer = 0;
     }
   }
 
@@ -1138,6 +1194,7 @@ export class StrikeEngine {
         this.bomb.carrierId = null;
         this.bomb.x = victim.x;
         this.bomb.y = victim.y;
+        this.invalidateBotPaths();
       }
 
       attacker.kills++;
@@ -1276,85 +1333,323 @@ export class StrikeEngine {
     if (p.money >= 200 && !p.hasFlash && Math.random() < 0.3) this.executeBuy(p, 'flash');
   }
 
-  private assignBotRole(p: PlayerState): void {
-    const r = Math.random();
+  private invalidateBotPaths(): void {
+    for (const p of this.players) {
+      if (p.isBot) {
+        p.botRepathTimer = 0;
+        p.botRoamX = undefined;
+        p.botRoamY = undefined;
+      }
+    }
+  }
+
+  private assignBotRole(p: PlayerState, slotIdx = 0): void {
     if (this.mode === 'Bomb Defusal 5v5') {
       if (p.team === 'T') {
-        p.botRole = r < 0.42 ? 'rushA' : r < 0.82 ? 'rushB' : 'mid';
+        const mainRush: 'rushA' | 'rushB' = this.tAttackSite === 'A' ? 'rushA' : 'rushB';
+        if (p.hasBomb) {
+          p.botRole = mainRush;
+        } else {
+          // Escorts push the same site as the bomb carrier; 1 lurker plays mid
+          p.botRole = slotIdx % 4 === 3 ? 'mid' : mainRush;
+        }
       } else {
-        p.botRole = r < 0.4 ? 'defendA' : r < 0.8 ? 'defendB' : 'mid';
+        const ctRoles: Array<'defendA' | 'defendB' | 'mid'> = [
+          'defendA',
+          'defendB',
+          'mid',
+          'defendA',
+          'defendB'
+        ];
+        p.botRole = ctRoles[(slotIdx + this.roundNumber) % ctRoles.length];
       }
     } else {
       p.botRole = 'roam';
     }
-    p.botTargetWp = this.pickNextWaypoint(p);
+    p.botPath = [];
+    p.botPathIdx = 0;
+    p.botRepathTimer = Math.random() * 0.3;
+    p.botStuckTimer = 0;
+    p.botLastX = p.x;
+    p.botLastY = p.y;
+    p.botRoamX = undefined;
+    p.botRoamY = undefined;
     p.botStrafeDir = Math.random() < 0.5 ? 1 : -1;
     p.botStrafeTimer = 0.8 + Math.random() * 1.2;
     p.botReactionTimer = 0;
   }
 
-  private pickNextWaypoint(p: PlayerState): number {
-    const wps = this.map.waypoints;
-    if (wps.length === 0) return 0;
+  private hasUsableWeaponAmmo(p: PlayerState, w: WeaponId): boolean {
+    const def = WEAPONS[w];
+    if (!def) return false;
+    if (def.isMelee) return true;
+    if (def.isGrenade || def.isBomb) return false;
+    const a = p.ammo[w];
+    return Boolean(a && (a.mag > 0 || a.reserve > 0));
+  }
 
-    // Objective override: CT rotates to planted bomb; T carrier heads to site
-    let goalX = 12;
-    let goalY = 12;
-    let hasGoal = false;
-
-    if (this.mode === 'Bomb Defusal 5v5') {
-      if (this.bomb.status === 'planted') {
-        goalX = this.bomb.x;
-        goalY = this.bomb.y;
-        hasGoal = true;
-      } else if (this.bomb.status === 'dropped' && p.team === 'T') {
-        goalX = this.bomb.x;
-        goalY = this.bomb.y;
-        hasGoal = true;
-      } else if (p.botRole === 'rushA' || p.botRole === 'defendA') {
-        goalX = this.map.siteA.x;
-        goalY = this.map.siteA.y;
-        hasGoal = true;
-      } else if (p.botRole === 'rushB' || p.botRole === 'defendB') {
-        goalX = this.map.siteB.x;
-        goalY = this.map.siteB.y;
-        hasGoal = true;
-      }
+  private switchBotToBestWeapon(p: PlayerState): void {
+    if (p.primary && this.hasUsableWeaponAmmo(p, p.primary)) {
+      if (p.activeWeapon !== p.primary) this.applyWeaponSwitch(p, p.primary);
+      return;
     }
+    if (this.hasUsableWeaponAmmo(p, p.secondary)) {
+      if (p.activeWeapon !== p.secondary) this.applyWeaponSwitch(p, p.secondary);
+      return;
+    }
+    if (p.activeWeapon !== 'knife') {
+      this.applyWeaponSwitch(p, 'knife');
+    }
+  }
 
-    // Find closest visible waypoint or random neighbor
-    let nearest = 0;
-    let bestD = 9999;
-    for (let i = 0; i < wps.length; i++) {
-      const d = Math.hypot(wps[i].x - p.x, wps[i].y - p.y);
+  private ensureBotWeapon(p: PlayerState, inCombat: boolean): void {
+    const def = WEAPONS[p.activeWeapon];
+    if (!def || def.isGrenade || def.isBomb) {
+      this.switchBotToBestWeapon(p);
+      return;
+    }
+    if (def.isMelee) {
+      if (
+        (p.primary && this.hasUsableWeaponAmmo(p, p.primary)) ||
+        this.hasUsableWeaponAmmo(p, p.secondary)
+      ) {
+        this.switchBotToBestWeapon(p);
+      }
+      return;
+    }
+    const a = p.ammo[p.activeWeapon];
+    if (!a || (a.mag <= 0 && a.reserve <= 0)) {
+      // Out of ammo on current gun -> fall back cleanly to pistol or knife
+      this.switchBotToBestWeapon(p);
+      return;
+    }
+    if (p.reloadTimer > 0) return;
+    if (a.mag <= 0 && a.reserve > 0) {
+      this.startReload(p);
+    } else if (!inCombat && a.mag < Math.ceil(def.magSize * 0.4) && a.reserve > 0) {
+      this.startReload(p);
+    }
+  }
+
+  private findNearestEnemy(p: PlayerState, maxDist = Infinity, spottedOnly = false): PlayerState | null {
+    let nearest: PlayerState | null = null;
+    let bestD = maxDist;
+    for (const other of this.players) {
+      if (!other.alive || other.id === p.id) continue;
+      if (p.team !== 'FFA' && other.team === p.team) continue;
+      if (spottedOnly && other.spottedTimer <= 0) continue;
+      const d = Math.hypot(other.x - p.x, other.y - p.y);
       if (d < bestD) {
         bestD = d;
-        nearest = i;
+        nearest = other;
+      }
+    }
+    return nearest;
+  }
+
+  private pickOpenPointNear(cx: number, cy: number, radius: number): { x: number; y: number } {
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = Math.random() * radius;
+      const tx = Math.floor(cx + Math.cos(ang) * r);
+      const ty = Math.floor(cy + Math.sin(ang) * r);
+      if (!isSolidTile(this.map, tx, ty)) {
+        return { x: tx + 0.5, y: ty + 0.5 };
+      }
+    }
+    return { x: cx, y: cy };
+  }
+
+  private pickRoamPoint(p: PlayerState, preferredTag?: 'A' | 'B' | 'mid'): { x: number; y: number } {
+    const wps = this.map.waypoints;
+    const pool = preferredTag ? wps.filter((w) => w.tag === preferredTag) : wps;
+    const list = pool.length > 0 ? pool : wps;
+    if (list.length === 0) return { x: this.map.w * 0.5, y: this.map.h * 0.5 };
+    let chosen = list[Math.floor(Math.random() * list.length)];
+    for (let i = 0; i < 6; i++) {
+      const cand = list[Math.floor(Math.random() * list.length)];
+      if (Math.hypot(cand.x - p.x, cand.y - p.y) >= 4.0) {
+        chosen = cand;
+        break;
+      }
+    }
+    return { x: chosen.x, y: chosen.y };
+  }
+
+  private pickBotDestination(p: PlayerState): { x: number; y: number } {
+    // --- TDM / AIM FFA: constantly hunt nearest enemy or roam across bombsites & mid ---
+    if (this.mode !== 'Bomb Defusal 5v5') {
+      const enemy = this.findNearestEnemy(p);
+      if (enemy) {
+        return { x: enemy.x, y: enemy.y };
+      }
+      if (
+        p.botRoamX === undefined ||
+        p.botRoamY === undefined ||
+        Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 1.3
+      ) {
+        const pt = this.pickRoamPoint(p);
+        p.botRoamX = pt.x;
+        p.botRoamY = pt.y;
+      }
+      return { x: p.botRoamX, y: p.botRoamY };
+    }
+
+    // --- BOMB DEFUSAL 5v5 ---
+    // 1. Bomb planted: CTs path straight to defuse, Ts guard the bomb
+    if (this.bomb.status === 'planted') {
+      if (p.team === 'CT') {
+        return { x: this.bomb.x, y: this.bomb.y };
+      }
+      const distToBomb = Math.hypot(p.x - this.bomb.x, p.y - this.bomb.y);
+      if (distToBomb > 4.5) {
+        const guardPt = this.pickOpenPointNear(this.bomb.x, this.bomb.y, 2.4);
+        p.botRoamX = guardPt.x;
+        p.botRoamY = guardPt.y;
+        return guardPt;
+      }
+      const nearbySpotted = this.findNearestEnemy(p, 8.5, true);
+      if (nearbySpotted) {
+        return { x: nearbySpotted.x, y: nearbySpotted.y };
+      }
+      if (
+        p.botRoamX === undefined ||
+        p.botRoamY === undefined ||
+        Math.hypot(p.botRoamX - this.bomb.x, p.botRoamY - this.bomb.y) > 4.2 ||
+        Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 0.9
+      ) {
+        const guardPt = this.pickOpenPointNear(this.bomb.x, this.bomb.y, 3.0);
+        p.botRoamX = guardPt.x;
+        p.botRoamY = guardPt.y;
+      }
+      return { x: p.botRoamX, y: p.botRoamY };
+    }
+
+    // 2. Bomb dropped: Ts path straight to recover C4; nearby/mid CTs contest it
+    if (this.bomb.status === 'dropped') {
+      if (p.team === 'T') {
+        return { x: this.bomb.x, y: this.bomb.y };
+      }
+      const distToBomb = Math.hypot(p.x - this.bomb.x, p.y - this.bomb.y);
+      if (p.botRole === 'mid' || distToBomb < 10) {
+        return { x: this.bomb.x, y: this.bomb.y };
       }
     }
 
-    const neighbors = wps[nearest].neighbors;
-    if (!neighbors.length) return nearest;
+    // 3. T side pre-plant: bomb carrier pushes site to plant; escorts push same site
+    if (p.team === 'T') {
+      if (p.hasBomb) {
+        const site = p.botRole === 'rushB' ? this.map.siteB : this.map.siteA;
+        return { x: site.x, y: site.y };
+      }
 
-    if (hasGoal) {
-      let bestN = neighbors[0];
-      let bestGD = 9999;
-      for (const nIdx of neighbors) {
-        const d = Math.hypot(wps[nIdx].x - goalX, wps[nIdx].y - goalY) + (Math.random() - 0.5) * 3.5;
-        if (d < bestGD) {
-          bestGD = d;
-          bestN = nIdx;
+      let targetSiteId: 'A' | 'B' = this.tAttackSite;
+      const carrier = this.bomb.carrierId
+        ? this.players.find((pl) => pl.id === this.bomb.carrierId && pl.alive)
+        : undefined;
+      if (carrier) {
+        if (carrier.isBot) {
+          targetSiteId = carrier.botRole === 'rushB' ? 'B' : 'A';
+        } else {
+          const dA = Math.hypot(carrier.x - this.map.siteA.x, carrier.y - this.map.siteA.y);
+          const dB = Math.hypot(carrier.x - this.map.siteB.x, carrier.y - this.map.siteB.y);
+          if (Math.min(dA, dB) < 11) {
+            targetSiteId = dA <= dB ? 'A' : 'B';
+          }
         }
       }
-      return bestN;
+
+      if (p.botRole === 'mid' && this.phaseTimer > 95) {
+        const spotted = this.findNearestEnemy(p, 14, true);
+        if (spotted) return { x: spotted.x, y: spotted.y };
+        if (
+          p.botRoamX === undefined ||
+          p.botRoamY === undefined ||
+          Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 1.3
+        ) {
+          const pt = this.pickRoamPoint(p, 'mid');
+          p.botRoamX = pt.x;
+          p.botRoamY = pt.y;
+        }
+        return { x: p.botRoamX, y: p.botRoamY };
+      }
+
+      const site = targetSiteId === 'A' ? this.map.siteA : this.map.siteB;
+      const distToSite = Math.hypot(p.x - site.x, p.y - site.y);
+      if (distToSite > 3.2) {
+        return { x: site.x, y: site.y };
+      }
+      const spotted = this.findNearestEnemy(p, 14, true);
+      if (spotted) return { x: spotted.x, y: spotted.y };
+      if (
+        p.botRoamX === undefined ||
+        p.botRoamY === undefined ||
+        Math.hypot(p.botRoamX - site.x, p.botRoamY - site.y) > 4.0 ||
+        Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 0.9
+      ) {
+        const pt = this.pickOpenPointNear(site.x, site.y, 2.8);
+        p.botRoamX = pt.x;
+        p.botRoamY = pt.y;
+      }
+      return { x: p.botRoamX, y: p.botRoamY };
     }
-    return neighbors[Math.floor(Math.random() * neighbors.length)];
+
+    // 4. CT side pre-plant: defend assigned site / patrol mid, rotate to nearby gunfire
+    const spottedEnemy = this.findNearestEnemy(p, p.botRole === 'mid' ? 18 : 11, true);
+    if (spottedEnemy) {
+      return { x: spottedEnemy.x, y: spottedEnemy.y };
+    }
+
+    if (p.botRole === 'defendA' || p.botRole === 'defendB') {
+      const site = p.botRole === 'defendA' ? this.map.siteA : this.map.siteB;
+      const distToSite = Math.hypot(p.x - site.x, p.y - site.y);
+      if (distToSite > 3.6) {
+        return { x: site.x, y: site.y };
+      }
+      if (
+        p.botRoamX === undefined ||
+        p.botRoamY === undefined ||
+        Math.hypot(p.botRoamX - site.x, p.botRoamY - site.y) > 4.2 ||
+        Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 0.9
+      ) {
+        const pt = this.pickOpenPointNear(site.x, site.y, 3.0);
+        p.botRoamX = pt.x;
+        p.botRoamY = pt.y;
+      }
+      return { x: p.botRoamX, y: p.botRoamY };
+    }
+
+    // CT mid patrol
+    if (
+      p.botRoamX === undefined ||
+      p.botRoamY === undefined ||
+      Math.hypot(p.botRoamX - p.x, p.botRoamY - p.y) < 1.3
+    ) {
+      const pt = Math.random() < 0.65 ? this.pickRoamPoint(p, 'mid') : this.pickRoamPoint(p);
+      p.botRoamX = pt.x;
+      p.botRoamY = pt.y;
+    }
+    return { x: p.botRoamX, y: p.botRoamY };
+  }
+
+  private canBotStrafe(p: PlayerState, dir: number): boolean {
+    const ang = p.yaw + Math.PI * 0.5 * dir;
+    const cosA = Math.cos(ang);
+    const sinA = Math.sin(ang);
+    const tx1 = Math.floor(p.x + cosA * 0.45);
+    const ty1 = Math.floor(p.y + sinA * 0.45);
+    const tx2 = Math.floor(p.x + cosA * 0.78);
+    const ty2 = Math.floor(p.y + sinA * 0.78);
+    return !isSolidTile(this.map, tx1, ty1) && !isSolidTile(this.map, tx2, ty2);
   }
 
   private stepBotAI(p: PlayerState, dt: number): void {
     // Blinded by flashbang -> wander slightly & don't aim accurately
     if (p.flashAlpha > 0.5) {
       p.yaw = normalizeAngle(p.yaw + 1.8 * dt);
+      p.botStuckTimer = 0;
+      p.botLastX = p.x;
+      p.botLastY = p.y;
       return;
     }
 
@@ -1372,6 +1667,9 @@ export class StrikeEngine {
       }
     }
 
+    // Keep weapon valid, reload cleanly when empty, switch to pistol/knife if dry
+    this.ensureBotWeapon(p, target !== null);
+
     // Pause movement when planting or defusing
     if (
       (this.bomb.planterId === p.id && this.bomb.plantProgress > 0) ||
@@ -1380,88 +1678,176 @@ export class StrikeEngine {
       p.vx = 0;
       p.vy = 0;
       p.crouch = true;
+      p.botStuckTimer = 0;
+      p.botLastX = p.x;
+      p.botLastY = p.y;
       return;
     }
     p.crouch = false;
 
     const def = WEAPONS[p.activeWeapon];
-    const moveSpeed = 3.65 * def.moveSpeedMult;
+    const moveSpeed = 3.75 * def.moveSpeedMult;
 
     if (target) {
+      // Combat mode: reset nav timers so bot immediately repaths cleanly if target breaks LOS
+      p.botStuckTimer = 0;
+      p.botLastX = p.x;
+      p.botLastY = p.y;
+      p.botRepathTimer = 0;
+
       const desiredYaw = Math.atan2(target.y - p.y, target.x - p.x);
-      p.yaw = lerpAngle(p.yaw, desiredYaw, Math.min(1, dt * 8.5));
+      p.yaw = lerpAngle(p.yaw, desiredYaw, Math.min(1, dt * 9.0));
       p.pitch = 0.015; // head-level aim
 
-      // Tactical strafing during gunfight
-      p.botStrafeTimer = (p.botStrafeTimer || 0) - dt;
-      if (p.botStrafeTimer <= 0) {
-        p.botStrafeDir = (p.botStrafeDir || 1) * -1;
-        p.botStrafeTimer = 0.65 + Math.random() * 0.9;
+      if (def.isMelee) {
+        // Out of ammo and wielding knife -> close distance directly into melee range
+        if (targetDist > 1.2) {
+          p.vx = Math.cos(desiredYaw) * moveSpeed;
+          p.vy = Math.sin(desiredYaw) * moveSpeed;
+          const moved = resolvePlayerCollision(this.map, p.x + p.vx * dt, p.y + p.vy * dt, 0.28);
+          p.x = moved.x;
+          p.y = moved.y;
+          p.walkPhase += moveSpeed * dt * 2.2;
+        } else {
+          p.vx = 0;
+          p.vy = 0;
+        }
+      } else {
+        // Tactical wall-checked strafing during gunfights
+        p.botStrafeTimer = (p.botStrafeTimer ?? 0) - dt;
+        let strafeDir = p.botStrafeDir || 1;
+        if (p.botStrafeTimer <= 0) {
+          strafeDir = -strafeDir;
+          p.botStrafeDir = strafeDir;
+          p.botStrafeTimer = 0.65 + Math.random() * 0.9;
+        }
+
+        let chosenDir = 0;
+        if (this.canBotStrafe(p, strafeDir)) {
+          chosenDir = strafeDir;
+        } else if (this.canBotStrafe(p, -strafeDir)) {
+          chosenDir = -strafeDir;
+          p.botStrafeDir = chosenDir;
+          p.botStrafeTimer = 0.65 + Math.random() * 0.8;
+        }
+
+        if (chosenDir !== 0) {
+          const strafeAng = p.yaw + Math.PI * 0.5 * chosenDir;
+          const strafeSpd = p.reloadTimer > 0 ? 2.4 : targetDist < 5 ? 2.3 : 1.45;
+          p.vx = Math.cos(strafeAng) * strafeSpd;
+          p.vy = Math.sin(strafeAng) * strafeSpd;
+          const moved = resolvePlayerCollision(this.map, p.x + p.vx * dt, p.y + p.vy * dt, 0.28);
+          p.x = moved.x;
+          p.y = moved.y;
+          p.walkPhase += strafeSpd * dt * 2.2;
+        } else {
+          // Narrow doorway/corridor with walls on both sides -> hold angle cleanly instead of rubbing walls
+          p.vx = 0;
+          p.vy = 0;
+          p.crouch = targetDist > 4.5 && p.reloadTimer <= 0;
+        }
       }
-      const strafeAng = p.yaw + Math.PI * 0.5 * (p.botStrafeDir || 1);
-      const strafeSpd = targetDist < 5 ? 2.4 : 1.5;
-      p.vx = Math.cos(strafeAng) * strafeSpd;
-      p.vy = Math.sin(strafeAng) * strafeSpd;
-      const moved = resolvePlayerCollision(this.map, p.x + p.vx * dt, p.y + p.vy * dt, 0.28);
-      p.x = moved.x;
-      p.y = moved.y;
-      p.walkPhase += strafeSpd * dt * 2.2;
 
       // Reaction delay + firing burst
-      p.botReactionTimer = (p.botReactionTimer || 0) + dt;
+      p.botReactionTimer = (p.botReactionTimer ?? 0) + dt;
       const angleDiff = Math.abs(normalizeAngle(desiredYaw - p.yaw));
-      if (p.botReactionTimer > 0.22 && angleDiff < 0.22 && p.fireCooldown <= 0 && p.reloadTimer <= 0) {
-        // Slight bot imperfection so fights feel fair & fun
+      const inRange = targetDist <= def.range;
+      if (
+        inRange &&
+        p.botReactionTimer > 0.22 &&
+        angleDiff < 0.22 &&
+        p.fireCooldown <= 0 &&
+        p.reloadTimer <= 0
+      ) {
         const savedYaw = p.yaw;
         p.yaw += (Math.random() - 0.5) * 0.075;
         this.fireWeapon(p);
         p.yaw = savedYaw;
       }
-    } else {
-      p.botReactionTimer = 0;
-      const wps = this.map.waypoints;
-      let gx = 12;
-      let gy = 12;
+      return;
+    }
 
-      if (this.mode === 'Bomb Defusal 5v5' && this.bomb.status === 'planted' && p.team === 'CT') {
-        const dBomb = Math.hypot(this.bomb.x - p.x, this.bomb.y - p.y);
-        if (dBomb < 5.5 && hasLineOfSight(this.map, p.x, p.y, this.bomb.x, this.bomb.y)) {
-          gx = this.bomb.x;
-          gy = this.bomb.y;
-        } else {
-          const wp = wps[p.botTargetWp ?? 0];
-          gx = wp.x;
-          gy = wp.y;
-        }
-      } else {
-        const wp = wps[p.botTargetWp ?? 0];
-        gx = wp.x;
-        gy = wp.y;
-      }
+    // --- GRID BFS NAVIGATION ---
+    p.botReactionTimer = 0;
 
-      const distToGoal = Math.hypot(gx - p.x, gy - p.y);
-      if (distToGoal < 1.1) {
-        p.botTargetWp = this.pickNextWaypoint(p);
-      }
-
-      const moveYaw = Math.atan2(gy - p.y, gx - p.x);
-      p.yaw = lerpAngle(p.yaw, moveYaw, Math.min(1, dt * 6));
-      p.pitch = 0;
-
-      p.vx = Math.cos(moveYaw) * moveSpeed;
-      p.vy = Math.sin(moveYaw) * moveSpeed;
-      const oldX = p.x;
-      const oldY = p.y;
-      const moved = resolvePlayerCollision(this.map, p.x + p.vx * dt, p.y + p.vy * dt, 0.28);
-      p.x = moved.x;
-      p.y = moved.y;
-      p.walkPhase += moveSpeed * dt * 2.1;
-
-      // Unstick if blocked by corner
-      if (Math.hypot(p.x - oldX, p.y - oldY) < 0.015) {
-        p.botTargetWp = this.pickNextWaypoint(p);
+    // Stuck detection: moved < 0.15 over 0.6s -> force repath & clear stale roam target
+    if (p.botLastX === undefined || p.botLastY === undefined) {
+      p.botLastX = p.x;
+      p.botLastY = p.y;
+      p.botStuckTimer = 0;
+    }
+    p.botStuckTimer = (p.botStuckTimer ?? 0) + dt;
+    let stuckRepath = false;
+    if (p.botStuckTimer >= 0.6) {
+      const movedDist = Math.hypot(p.x - p.botLastX, p.y - p.botLastY);
+      p.botStuckTimer = 0;
+      p.botLastX = p.x;
+      p.botLastY = p.y;
+      if (movedDist < 0.15) {
+        stuckRepath = true;
+        p.botRoamX = undefined;
+        p.botRoamY = undefined;
       }
     }
+
+    // Direct close-range objective finish (defuse planted C4 or pick up dropped C4)
+    if (
+      this.mode === 'Bomb Defusal 5v5' &&
+      this.bomb.status === 'planted' &&
+      p.team === 'CT' &&
+      Math.hypot(this.bomb.x - p.x, this.bomb.y - p.y) < 1.55 &&
+      hasLineOfSight(this.map, p.x, p.y, this.bomb.x, this.bomb.y)
+    ) {
+      // Already in defuse range -> stop and let stepBombLogic defuse cleanly
+      p.vx = 0;
+      p.vy = 0;
+      p.botStuckTimer = 0;
+      p.botLastX = p.x;
+      p.botLastY = p.y;
+      return;
+    }
+
+    // Periodic repath (~0.75s) or on path exhaustion / stuck
+    p.botRepathTimer = (p.botRepathTimer ?? 0) - dt;
+    const pathDone = !p.botPath || p.botPath.length === 0 || (p.botPathIdx ?? 0) >= p.botPath.length;
+    if (stuckRepath || pathDone || p.botRepathTimer <= 0) {
+      const dest = this.pickBotDestination(p);
+      p.botPath = findGridPath(this.map, p.x, p.y, dest.x, dest.y);
+      p.botPathIdx = 0;
+      p.botRepathTimer = 0.65 + Math.random() * 0.22;
+    }
+
+    const path = p.botPath;
+    if (!path || path.length === 0) {
+      p.vx = 0;
+      p.vy = 0;
+      return;
+    }
+
+    let idx = p.botPathIdx ?? 0;
+    while (idx < path.length && Math.hypot(path[idx].x - p.x, path[idx].y - p.y) < 0.45) {
+      idx++;
+    }
+    p.botPathIdx = idx;
+
+    if (idx >= path.length) {
+      // Reached destination (e.g., T carrier arriving on bombsite to plant)
+      p.vx = 0;
+      p.vy = 0;
+      return;
+    }
+
+    const nextNode = path[idx];
+    const moveYaw = Math.atan2(nextNode.y - p.y, nextNode.x - p.x);
+    p.yaw = lerpAngle(p.yaw, moveYaw, Math.min(1, dt * 8.0));
+    p.pitch = 0;
+
+    p.vx = Math.cos(moveYaw) * moveSpeed;
+    p.vy = Math.sin(moveYaw) * moveSpeed;
+    const moved = resolvePlayerCollision(this.map, p.x + p.vx * dt, p.y + p.vy * dt, 0.28);
+    p.x = moved.x;
+    p.y = moved.y;
+    p.walkPhase += moveSpeed * dt * 2.1;
   }
 
   private stepClientInterpolation(dt: number): void {

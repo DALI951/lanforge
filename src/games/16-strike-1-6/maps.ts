@@ -81,16 +81,16 @@ function parseMapGrid(rows: string[]): { w: number; h: number; grid: Uint8Array 
 const DUST_YARD_ROWS = [
   '########################',
   '#B....#..........#....A#',
-  '#..C..#..2....2..#..C..#',
-  '#.....D..........D.....#',
-  '#..C..#..........#..C..#',
-  '#.....#....CC....#.....#',
+  '#..C..D..2....2..D..C..#',
+  '#......................#',
+  '#..C................C..#',
+  '#.....D....CC....D.....#',
   '###.###..........###.###',
   '#.....#..P....P..#.....#',
-  '#..P..#..........#..P..#',
-  '#.....D....##....D.....#',
-  '#.....#....##....#.....#',
-  '#..C..#..........#..C..#',
+  '#..P..D..........D..P..#',
+  '#..........##..........#',
+  '#..........##..........#',
+  '#..C..D..........D..C..#',
   '#.....###..##..###.....#',
   '#......................#',
   '#..C..###..##..###..C..#',
@@ -109,10 +109,10 @@ const DUST_YARD_ROWS = [
 const WAREHOUSE_ROWS = [
   '222222222222222222222222',
   '2B......2......2......A2',
-  '2..CC...2......2...CC..2',
-  '2.......D......D.......2',
-  '2..C....2......2....C..2',
-  '2.......2..PP..2.......2',
+  '2..CC...D......D...CC..2',
+  '2......................2',
+  '2..C................C..2',
+  '2.......D..PP..D.......2',
   '222..2222......2222..222',
   '2......................2',
   '2..P...CC......CC...P..2',
@@ -124,9 +124,9 @@ const WAREHOUSE_ROWS = [
   '2......................2',
   '222..2222......2222..222',
   '2.......2..CC..2.......2',
-  '2..C....2......2....C..2',
-  '2.......D......D.......2',
-  '2..CC...2......2...CC..2',
+  '2..C....D......D....C..2',
+  '2......................2',
+  '2..CC...D......D...CC..2',
   '2......................2',
   '2.......P......P.......2',
   '2......................2',
@@ -286,9 +286,9 @@ const WAREHOUSE_MAP: TacticalMap = (() => {
       [4.5, 14.5],
       [12.0, 14.5, 'mid'],
       [19.5, 14.5],
-      [4.5, 19.5],
+      [5.5, 19.5],
       [12.0, 20.5, 't'],
-      [19.5, 19.5]
+      [18.5, 19.5]
     ]),
     theme: {
       skyTop: [28, 38, 54],
@@ -553,4 +553,253 @@ export function getSiteAt(map: TacticalMap, x: number, y: number): 'A' | 'B' | n
   const db = Math.hypot(x - map.siteB.x, y - map.siteB.y);
   if (db <= map.siteB.radius) return 'B';
   return null;
+}
+
+// --- ZERO-GC-CHURN 24x24 GRID BFS PATHFINDING ---
+
+let bfsCap = 1024;
+let bfsQueue = new Int16Array(bfsCap);
+let bfsVisited = new Uint32Array(bfsCap);
+let bfsParent = new Int16Array(bfsCap);
+let bfsRawX = new Float32Array(bfsCap);
+let bfsRawY = new Float32Array(bfsCap);
+let bfsStamp = 0;
+
+// 4-directional cardinal steps first, then 4 corner-checked diagonals
+const BFS_DX = [1, -1, 0, 0, 1, 1, -1, -1];
+const BFS_DY = [0, 0, 1, -1, 1, -1, 1, -1];
+
+function ensureBfsBuffers(size: number): void {
+  if (size <= bfsCap) return;
+  bfsCap = size;
+  bfsQueue = new Int16Array(bfsCap);
+  bfsVisited = new Uint32Array(bfsCap);
+  bfsParent = new Int16Array(bfsCap);
+  bfsRawX = new Float32Array(bfsCap);
+  bfsRawY = new Float32Array(bfsCap);
+  bfsStamp = 0;
+}
+
+function findNearestOpenTile(
+  map: TacticalMap,
+  wx: number,
+  wy: number
+): { tx: number; ty: number } | null {
+  const baseTx = Math.max(0, Math.min(map.w - 1, Math.floor(wx)));
+  const baseTy = Math.max(0, Math.min(map.h - 1, Math.floor(wy)));
+  if (!isSolidTile(map, baseTx, baseTy)) {
+    return { tx: baseTx, ty: baseTy };
+  }
+  let bestTx = -1;
+  let bestTy = -1;
+  let bestDistSq = Infinity;
+  for (let r = 1; r <= 3; r++) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
+        const tx = baseTx + dx;
+        const ty = baseTy + dy;
+        if (isSolidTile(map, tx, ty)) continue;
+        const cx = tx + 0.5 - wx;
+        const cy = ty + 0.5 - wy;
+        const dSq = cx * cx + cy * cy;
+        if (dSq < bestDistSq) {
+          bestDistSq = dSq;
+          bestTx = tx;
+          bestTy = ty;
+        }
+      }
+    }
+    if (bestTx >= 0) return { tx: bestTx, ty: bestTy };
+  }
+  return null;
+}
+
+function isCorridorRayClear(
+  map: TacticalMap,
+  ox: number,
+  oy: number,
+  ux: number,
+  uy: number,
+  dist: number,
+  ex: number,
+  ey: number
+): boolean {
+  if (isSolidTile(map, Math.floor(ox), Math.floor(oy))) return false;
+  if (isSolidTile(map, Math.floor(ex), Math.floor(ey))) return false;
+  const hit = castWallRay(map, ox, oy, ux, uy, dist);
+  return hit.tile === 0;
+}
+
+// Dual-ray padded corridor check (+/-0.24 perpendicular offset + center ray) to prevent corner clipping
+export function hasPaddedCorridor(
+  map: TacticalMap,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  pad = 0.24
+): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 0.05) return true;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const px = -uy * pad;
+  const py = ux * pad;
+
+  if (!isCorridorRayClear(map, x1, y1, ux, uy, dist, x2, y2)) return false;
+  if (!isCorridorRayClear(map, x1 + px, y1 + py, ux, uy, dist, x2 + px, y2 + py)) return false;
+  if (!isCorridorRayClear(map, x1 - px, y1 - py, ux, uy, dist, x2 - px, y2 - py)) return false;
+  return true;
+}
+
+export function findGridPath(
+  map: TacticalMap,
+  sx: number,
+  sy: number,
+  gx: number,
+  gy: number
+): Array<{ x: number; y: number }> {
+  const start = findNearestOpenTile(map, sx, sy);
+  const goal = findNearestOpenTile(map, gx, gy);
+  if (!start || !goal) return [];
+
+  const w = map.w;
+  const h = map.h;
+  const total = w * h;
+  const startIdx = start.ty * w + start.tx;
+  const goalIdx = goal.ty * w + goal.tx;
+
+  if (startIdx === goalIdx) {
+    return [{ x: goal.tx + 0.5, y: goal.ty + 0.5 }];
+  }
+
+  ensureBfsBuffers(total);
+  bfsStamp++;
+  if (bfsStamp >= 0x7fffffff) {
+    bfsVisited.fill(0);
+    bfsStamp = 1;
+  }
+  const stamp = bfsStamp;
+
+  let head = 0;
+  let tail = 0;
+  bfsQueue[tail++] = startIdx;
+  bfsVisited[startIdx] = stamp;
+  bfsParent[startIdx] = -1;
+
+  let found = false;
+  let closestIdx = startIdx;
+  let closestDistSq =
+    (start.tx - goal.tx) * (start.tx - goal.tx) + (start.ty - goal.ty) * (start.ty - goal.ty);
+
+  while (head < tail) {
+    const cur = bfsQueue[head++];
+    if (cur === goalIdx) {
+      found = true;
+      break;
+    }
+    const cx = cur % w;
+    const cy = (cur - cx) / w;
+
+    for (let d = 0; d < 8; d++) {
+      const dx = BFS_DX[d];
+      const dy = BFS_DY[d];
+      const nx = cx + dx;
+      const ny = cy + dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const nIdx = ny * w + nx;
+      if (bfsVisited[nIdx] === stamp) continue;
+      if (map.grid[nIdx] !== 0) continue;
+
+      // Safe corner-checked diagonal expansion: both orthogonal neighbors must be open
+      if (d >= 4) {
+        if (map.grid[cy * w + nx] !== 0 || map.grid[ny * w + cx] !== 0) continue;
+      }
+
+      bfsVisited[nIdx] = stamp;
+      bfsParent[nIdx] = cur;
+      bfsQueue[tail++] = nIdx;
+
+      const dSq = (nx - goal.tx) * (nx - goal.tx) + (ny - goal.ty) * (ny - goal.ty);
+      if (dSq < closestDistSq) {
+        closestDistSq = dSq;
+        closestIdx = nIdx;
+      }
+    }
+  }
+
+  const endIdx = found ? goalIdx : closestIdx;
+  if (endIdx === startIdx) {
+    return [];
+  }
+
+  // Reconstruct tile centers (end -> start) into module-level typed arrays
+  let len = 0;
+  let cur = endIdx;
+  while (cur !== -1 && len < total) {
+    const tx = cur % w;
+    const ty = (cur - tx) / w;
+    bfsRawX[len] = tx + 0.5;
+    bfsRawY[len] = ty + 0.5;
+    len++;
+    cur = bfsParent[cur];
+  }
+
+  // Reverse in place so 0 = start tile center, len - 1 = goal tile center
+  for (let i = 0, j = len - 1; i < j; i++, j--) {
+    const tx = bfsRawX[i];
+    bfsRawX[i] = bfsRawX[j];
+    bfsRawX[j] = tx;
+    const ty = bfsRawY[i];
+    bfsRawY[i] = bfsRawY[j];
+    bfsRawY[j] = ty;
+  }
+
+  if (len <= 1) {
+    return [{ x: bfsRawX[0], y: bfsRawY[0] }];
+  }
+
+  // Light padded LOS pruning so bots walk straight through clear corridors without clipping corners
+  const pruned: Array<{ x: number; y: number }> = [];
+  let curX = sx;
+  let curY = sy;
+  let idx = 0;
+
+  if (!hasPaddedCorridor(map, curX, curY, bfsRawX[1], bfsRawY[1], 0.24)) {
+    pruned.push({ x: bfsRawX[0], y: bfsRawY[0] });
+    curX = bfsRawX[0];
+    curY = bfsRawY[0];
+    idx = 0;
+  } else {
+    let furthest = 1;
+    for (let k = len - 1; k > 1; k--) {
+      if (hasPaddedCorridor(map, curX, curY, bfsRawX[k], bfsRawY[k], 0.24)) {
+        furthest = k;
+        break;
+      }
+    }
+    pruned.push({ x: bfsRawX[furthest], y: bfsRawY[furthest] });
+    curX = bfsRawX[furthest];
+    curY = bfsRawY[furthest];
+    idx = furthest;
+  }
+
+  while (idx < len - 1) {
+    let furthest = idx + 1;
+    for (let k = len - 1; k > idx + 1; k--) {
+      if (hasPaddedCorridor(map, curX, curY, bfsRawX[k], bfsRawY[k], 0.24)) {
+        furthest = k;
+        break;
+      }
+    }
+    pruned.push({ x: bfsRawX[furthest], y: bfsRawY[furthest] });
+    curX = bfsRawX[furthest];
+    curY = bfsRawY[furthest];
+    idx = furthest;
+  }
+
+  return pruned;
 }

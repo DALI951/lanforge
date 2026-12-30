@@ -35,10 +35,10 @@ interface LanBrowserViewProps {
 }
 
 const FEATURED_PRIORITY = [
+  '18-zombie-siege',
   '16-strike-1-6',
   '01-ricochet-tank-arena',
   '17-shadow-signal',
-  '18-zombie-siege',
   '05-neon-bumper-soccer',
   '20-sky-fall-hexagon'
 ];

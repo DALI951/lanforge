@@ -365,6 +365,7 @@ export function updateFogMemory(state: SimWorldState, viewerIdx: number): void {
 export class SwarmSimulation {
   state: SimWorldState;
   private cbs: SimEventCallbacks;
+  private humanElimTimer = 0;
 
   constructor(initialState: SimWorldState, callbacks: SimEventCallbacks = {}) {
     this.state = initialState;
@@ -373,6 +374,7 @@ export class SwarmSimulation {
 
   reset(newState: SimWorldState): void {
     this.state = newState;
+    this.humanElimTimer = 0;
   }
 
   setClashesEnabled(enabled: boolean): void {
@@ -719,6 +721,39 @@ export class SwarmSimulation {
         this.finishMatch(best ? best.idx : 0, null, 'conquest');
       }
       return;
+    }
+
+    // 8b) If all human commanders are eliminated while >= 2 AI bots remain, end cleanly for the leading bot/team
+    const humans = state.commanders.filter((c) => !c.isBot);
+    const aliveHumans = humans.filter((c) => c.alive);
+    if (humans.length > 0 && aliveHumans.length === 0 && activeCommanders.length >= 2) {
+      this.humanElimTimer += dt;
+      if (this.humanElimTimer >= 0.9) {
+        this.humanElimTimer = 0;
+        const snaps = computeCommanderSnapshots(state);
+        if (state.mode === 'Team Sector War') {
+          const powerA = snaps
+            .filter((s) => s.alive && state.commanders[s.idx].team === 'A')
+            .reduce((sum, s) => sum + s.totalPower, 0);
+          const powerB = snaps
+            .filter((s) => s.alive && state.commanders[s.idx].team === 'B')
+            .reduce((sum, s) => sum + s.totalPower, 0);
+          this.finishMatch(-1, powerA >= powerB ? 'A' : 'B', 'conquest');
+          return;
+        }
+        const aliveSnaps = snaps
+          .filter((s) => s.alive)
+          .sort((a, b) =>
+            state.mode === 'King of the Core' && b.coreHoldSec !== a.coreHoldSec
+              ? b.coreHoldSec - a.coreHoldSec
+              : b.totalPower - a.totalPower || b.planets - a.planets
+          );
+        const topIdx = aliveSnaps[0]?.idx ?? activeCommanders[0].idx;
+        this.finishMatch(topIdx, null, 'conquest');
+        return;
+      }
+    } else {
+      this.humanElimTimer = 0;
     }
 
     // 9) Hard decision timeout (8:00)

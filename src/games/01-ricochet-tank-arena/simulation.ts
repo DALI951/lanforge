@@ -121,6 +121,7 @@ export class TankArenaSimulation {
   private pendingEvents: SimEvent[] = [];
   private baseLobbyPlayers: LobbyPlayer[];
   private hitstopTimer = 0;
+  private humanElimTimer = 0;
 
   constructor(config: SimulationConfig) {
     this.settings = {
@@ -332,6 +333,7 @@ export class TankArenaSimulation {
     this.phase = 'countdown';
     this.phaseTimer = ROUND_COUNTDOWN_SEC;
     this.hitstopTimer = 0;
+    this.humanElimTimer = 0;
 
     const cx = this.maze.width * 0.5;
     const cy = this.maze.height * 0.5;
@@ -451,7 +453,7 @@ export class TankArenaSimulation {
     this.updateTanks(dt);
     this.updateProjectiles(dt);
     this.updateMines(dt);
-    this.checkRoundOutcome();
+    this.checkRoundOutcome(dt);
   }
 
   private updateZone(dt: number): void {
@@ -1292,7 +1294,7 @@ export class TankArenaSimulation {
     this.hitstopTimer = 0.032;
   }
 
-  private checkRoundOutcome(): void {
+  private checkRoundOutcome(dt: number): void {
     const aliveTanks = this.tanks.filter((t) => t.alive);
 
     if (this.isGauntletMode()) {
@@ -1325,10 +1327,17 @@ export class TankArenaSimulation {
       return;
     }
 
+    const humans = this.tanks.filter((t) => !t.isBot);
+    const aliveHumans = aliveTanks.filter((t) => !t.isBot);
+    const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
+
     if (this.isTeamMode()) {
-      const aliveA = aliveTanks.some((t) => t.team === 'A');
-      const aliveB = aliveTanks.some((t) => t.team === 'B');
+      const aliveTeamA = aliveTanks.filter((t) => t.team === 'A');
+      const aliveTeamB = aliveTanks.filter((t) => t.team === 'B');
+      const aliveA = aliveTeamA.length > 0;
+      const aliveB = aliveTeamB.length > 0;
       if (!aliveA || !aliveB) {
+        this.humanElimTimer = 0;
         this.phase = 'round-end';
         this.phaseTimer = ROUND_END_SEC;
         const winner = aliveA && !aliveB ? 'TEAM A' : aliveB && !aliveA ? 'TEAM B' : 'DRAW';
@@ -1339,12 +1348,41 @@ export class TankArenaSimulation {
           accent: col
         };
         this.pendingEvents.push({ kind: 'round-end', winnerName: winner, color: col });
+        return;
+      }
+
+      if (allHumansEliminated) {
+        this.humanElimTimer += dt;
+        if (this.humanElimTimer >= 0.9) {
+          this.humanElimTimer = 0;
+          const scoreSumA = aliveTeamA.reduce((sum, t) => sum + t.score, 0);
+          const scoreSumB = aliveTeamB.reduce((sum, t) => sum + t.score, 0);
+          const teamAWins =
+            aliveTeamA.length !== aliveTeamB.length
+              ? aliveTeamA.length > aliveTeamB.length
+              : this.teamAScore !== this.teamBScore
+                ? this.teamAScore > this.teamBScore
+                : scoreSumA >= scoreSumB;
+          const winner = teamAWins ? 'TEAM A' : 'TEAM B';
+          const col = teamAWins ? TEAM_A_COLOR : TEAM_B_COLOR;
+          this.phase = 'round-end';
+          this.phaseTimer = ROUND_END_SEC;
+          this.banner = {
+            title: `${winner} WINS ROUND ${this.roundNumber}`,
+            subtitle: `ALL PLAYERS ELIMINATED · TEAM A ${this.teamAScore} — TEAM B ${this.teamBScore}`,
+            accent: col
+          };
+          this.pendingEvents.push({ kind: 'round-end', winnerName: winner, color: col });
+        }
+      } else {
+        this.humanElimTimer = 0;
       }
       return;
     }
 
     // Free-for-All / One-Shot Instagib
     if (aliveTanks.length <= 1) {
+      this.humanElimTimer = 0;
       this.phase = 'round-end';
       this.phaseTimer = ROUND_END_SEC;
       const survivor = aliveTanks[0];
@@ -1359,6 +1397,32 @@ export class TankArenaSimulation {
         accent: col
       };
       this.pendingEvents.push({ kind: 'round-end', winnerName, color: col });
+      return;
+    }
+
+    if (allHumansEliminated) {
+      this.humanElimTimer += dt;
+      if (this.humanElimTimer >= 0.9) {
+        this.humanElimTimer = 0;
+        const leader = [...aliveTanks].sort(
+          (a, b) => b.score - a.score || b.bankKills - a.bankKills || b.roundWins - a.roundWins
+        )[0];
+        if (leader) {
+          leader.roundWins++;
+        }
+        const winnerName = leader ? leader.name : 'NO SURVIVOR';
+        const col = leader ? leader.color : '#94A3B8';
+        this.phase = 'round-end';
+        this.phaseTimer = ROUND_END_SEC;
+        this.banner = {
+          title: leader ? `${leader.name.toUpperCase()} TAKES ROUND ${this.roundNumber}` : 'ROUND COMPLETE',
+          subtitle: 'ALL PLAYERS ELIMINATED · NEXT ROUND...',
+          accent: col
+        };
+        this.pendingEvents.push({ kind: 'round-end', winnerName, color: col });
+      }
+    } else {
+      this.humanElimTimer = 0;
     }
   }
 

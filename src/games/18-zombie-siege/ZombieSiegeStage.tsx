@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Crosshair,
+  Flame,
   Heart,
   HelpCircle,
   LogOut,
@@ -11,7 +12,8 @@ import {
   Skull,
   Volume2,
   VolumeX,
-  X
+  X,
+  Zap
 } from 'lucide-react';
 import type { BuiltInGameProps } from '../sdk';
 import { zombieAudio } from './audio';
@@ -23,19 +25,32 @@ import {
 } from './renderer';
 import { ZombieSiegeSimulation } from './simulation';
 import {
+  AIRSTRIKE_COST,
   AMMO_COST,
   ARENA_H,
   ARENA_W,
+  FRAG_COST,
+  GATE_DEFS,
+  GATE_UPGRADE_COSTS,
   IN_DASH,
   IN_DOWN,
   IN_FIRE,
+  IN_GRENADE,
   IN_INTERACT,
   IN_LEFT,
+  IN_MINE,
   IN_RELOAD,
   IN_RIGHT,
   IN_UP,
+  JUGG_PERK_COST,
+  MAX_FRAGS,
+  MAX_MINES,
   MED_COST,
+  MINE_COST,
+  MYSTERY_BOX_COST,
+  SPEED_PERK_COST,
   STATIONS,
+  type ClientActionPacket,
   type DifficultyId,
   type GamePacket,
   type HostSnapshotPacket,
@@ -122,6 +137,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
   const inputRef = useRef({
     keys: new Set<string>(),
     lmb: false,
+    rmb: false,
     mouseWorldX: ARENA_W * 0.5,
     mouseWorldY: ARENA_H * 0.5,
     lastSentAt: 0
@@ -136,7 +152,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     try {
       window.lanforge?.lan?.sendGamePacket?.(pkt);
     } catch {
-      // Safe fallback in isolated preview
+      // Safe fallback
     }
   }, []);
 
@@ -189,11 +205,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
   }, []);
 
   const dispatchAction = useCallback(
-    (
-      action: 'switch_weapon' | 'buy_weapon' | 'upgrade_weapon' | 'buy_ammo' | 'buy_med' | 'deploy_turret' | 'restart',
-      weaponId?: WeaponId,
-      padId?: number
-    ) => {
+    (action: ClientActionPacket['action'], weaponId?: WeaponId, padId?: number) => {
       zombieAudio.unlock();
       if (roomRef.current.isHost && simRef.current) {
         if (action === 'restart') {
@@ -231,6 +243,8 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     if (ks.has('KeyR')) bits |= IN_RELOAD;
     if (ks.has('KeyE')) bits |= IN_INTERACT;
     if (ks.has('Space') || ks.has('ShiftLeft')) bits |= IN_DASH;
+    if (ks.has('KeyG') || st.rmb) bits |= IN_GRENADE;
+    if (ks.has('KeyF')) bits |= IN_MINE;
 
     const selfP = snapBufRef.current.curr?.players.find((p) => p.id === roomRef.current.selfPlayerId);
     const sx = selfP?.x ?? ARENA_W * 0.5;
@@ -245,14 +259,12 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     };
   }, []);
 
-  // Keep host roster synced when players join/leave
   useEffect(() => {
     if (room.isHost && simRef.current) {
       simRef.current.syncPlayersRoster(room.players);
     }
   }, [room.isHost, room.players]);
 
-  // Initialize Host Sim & Subscribe to LAN packets
   useEffect(() => {
     const isHost = roomRef.current.isHost;
     if (isHost) {
@@ -295,7 +307,6 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     };
   }, [parseSimConfig, pushLocalSnapshot, sendPacket]);
 
-  // Keyboard & window.blur listeners
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -317,14 +328,13 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
         setShopOpen(false);
         setShowHelp(false);
       } else if (e.code === 'KeyE') {
-        // Open Arsenal Shop if standing right next to Arsenal Crate
         const curr = snapBufRef.current.curr;
         const selfP = curr?.players.find((p) => p.id === roomRef.current.selfPlayerId);
         const arsenal = STATIONS.find((s) => s.id === 'arsenal');
         if (selfP && !selfP.downed && arsenal && Math.hypot(selfP.x - arsenal.x, selfP.y - arsenal.y) <= arsenal.radius + 20) {
           setShopOpen(true);
         }
-      } else if (e.code >= 'Digit1' && e.code <= 'Digit5') {
+      } else if (e.code >= 'Digit1' && e.code <= 'Digit6') {
         const idx = Number(e.code.charAt(5)) - 1;
         const wid = WEAPON_ORDER[idx];
         if (wid) {
@@ -345,10 +355,12 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     const onBlur = () => {
       inputRef.current.keys.clear();
       inputRef.current.lmb = false;
+      inputRef.current.rmb = false;
     };
 
     const onMouseUp = (e: MouseEvent) => {
       if (e.button === 0) inputRef.current.lmb = false;
+      if (e.button === 2) inputRef.current.rmb = false;
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -395,7 +407,6 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           sendPacket(snap);
         }
       } else {
-        // Client sends input at 30Hz
         if (now - inputRef.current.lastSentAt >= 33) {
           inputRef.current.lastSentAt = now;
           sendPacket({
@@ -424,7 +435,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           canvas.width = targetW;
           canvas.height = targetH;
         }
-        const ctx = canvas.getContext('2d');
+        const ctx = canvas.getContext('2d', { alpha: false });
         if (ctx) {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           let renderSnap = buf.curr;
@@ -444,7 +455,6 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
         }
       }
 
-      // Throttled React HUD update (<= 12Hz)
       if (now - lastHudAt >= HUD_INTERVAL_MS && buf.curr) {
         lastHudAt = now;
         setHudSnap(buf.curr);
@@ -465,14 +475,14 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
   };
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    if (e.button === 0) {
-      zombieAudio.unlock();
-      inputRef.current.lmb = true;
-    }
+    zombieAudio.unlock();
+    if (e.button === 0) inputRef.current.lmb = true;
+    if (e.button === 2) inputRef.current.rmb = true;
   };
 
   const selfP = hudSnap?.players.find((p) => p.id === room.selfPlayerId);
   const boss = hudSnap?.zombies.find((z) => z.k === 'juggernaut');
+  const nextGateCost = hudSnap && hudSnap.gateTier < 3 ? GATE_UPGRADE_COSTS[hudSnap.gateTier - 1] : 0;
 
   return (
     <div className="zs-root">
@@ -486,10 +496,10 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
       {/* Top HUD Bar */}
       <div className="zs-topbar">
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
           <div className="zs-pill">
             <Shield size={15} color="#34D399" />
-            <span className="zs-wave-badge">
+            <span className="zs-wave-badge tabular">
               WAVE {hudSnap?.wave ?? 1}
               {hudSnap && hudSnap.maxWaves > 0 ? ` / ${hudSnap.maxWaves}` : ''}
             </span>
@@ -497,7 +507,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             <span style={{ color: '#94A3B8', fontSize: 12 }}>{hudSnap?.mode ?? room.mode}</span>
           </div>
 
-          <div className="zs-pill">
+          <div className="zs-pill tabular">
             <Skull size={15} color="#FBBF24" />
             <span className="zs-hostile-badge">
               {hudSnap?.phase === 'wave_prep'
@@ -509,19 +519,65 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           </div>
 
           {selfP && (
-            <div className="zs-pill">
+            <div className="zs-pill tabular">
               <span className="zs-cash-badge">${selfP.cash}</span>
               <span style={{ color: '#64748B' }}>•</span>
               <span style={{ fontSize: 12, color: '#CBD5E1' }}>{selfP.kills} KILLS</span>
+              {selfP.combo >= 3 && (
+                <span className="zs-combo-tag">×{selfP.combo}</span>
+              )}
+            </div>
+          )}
+
+          {/* Perimeter Gate Integrity Mini-HUD */}
+          {hudSnap && (
+            <div className="zs-pill zs-gate-hud" title="Perimeter Gate Integrity (North / South / West / East)">
+              {GATE_DEFS.map((def, i) => {
+                const g = hudSnap.gates[i];
+                const pct = g && g.maxHp > 0 ? Math.round((g.hp / g.maxHp) * 100) : 0;
+                const col = pct <= 0 ? '#EF4444' : pct < 40 ? '#F59E0B' : '#34D399';
+                return (
+                  <span key={def.id} className="zs-gate-pip" style={{ borderColor: pct <= 0 ? '#EF4444' : undefined }}>
+                    <span style={{ color: col }}>{def.shortLabel}</span>
+                    <span className="tabular" style={{ fontSize: 10, color: pct <= 0 ? '#FCA5A5' : '#94A3B8' }}>
+                      {pct <= 0 ? 'OPEN' : `${pct}%`}
+                    </span>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Active Squad Buff Timers */}
+          {hudSnap && hudSnap.doubleCashTimer > 0 && (
+            <div className="zs-pill zs-buff-gold tabular">
+              <Zap size={13} />
+              <span>2X CASH {Math.ceil(hudSnap.doubleCashTimer)}s</span>
+            </div>
+          )}
+          {hudSnap && hudSnap.instaKillTimer > 0 && (
+            <div className="zs-pill zs-buff-red tabular">
+              <Flame size={13} />
+              <span>INSTA-KILL {Math.ceil(hudSnap.instaKillTimer)}s</span>
             </div>
           )}
         </div>
 
         <div className="zs-controls-row">
+          {hudSnap?.phase === 'wave_prep' && room.isHost && (
+            <button
+              className="zs-icon-btn"
+              style={{ borderColor: '#34D399', color: '#A7F3D0' }}
+              onClick={() => dispatchAction('skip_prep')}
+              title="Start wave immediately"
+            >
+              <span>Start Wave Now</span>
+            </button>
+          )}
           <button
             className="zs-icon-btn accent"
             onClick={() => setShopOpen((v) => !v)}
-            title="Arsenal Shop (B)"
+            title="Arsenal & Perks Shop (B)"
           >
             <ShoppingBag size={14} />
             <span>Arsenal [B]</span>
@@ -533,7 +589,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           >
             {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
           </button>
-          <button className="zs-icon-btn" onClick={() => setShowHelp((v) => !v)} title="Controls">
+          <button className="zs-icon-btn" onClick={() => setShowHelp((v) => !v)} title="Field Guide">
             <HelpCircle size={15} />
           </button>
           <button className="zs-icon-btn" onClick={onExitToLobby} title="Back to Lobby">
@@ -548,7 +604,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
       {/* Juggernaut Boss Health Bar */}
       {boss && (
         <div className="zs-boss-bar-wrap">
-          <div className="zs-boss-head">
+          <div className="zs-boss-head tabular">
             <span>ARMORED JUGGERNAUT BOSS</span>
             <span>
               {boss.hp} / {boss.mhp} HP
@@ -578,7 +634,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                     {p.isBot && <Bot size={12} />}
                     {p.name}
                   </span>
-                  <span style={{ color: p.downed ? '#FCA5A5' : '#4ADE80' }}>
+                  <span className="tabular" style={{ color: p.downed ? '#FCA5A5' : '#4ADE80' }}>
                     {p.dead ? 'DEAD' : p.downed ? `BLEED ${Math.ceil(p.bleed)}s` : `$${p.cash}`}
                   </span>
                 </div>
@@ -597,11 +653,11 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
         </div>
       )}
 
-      {/* Arsenal Shop Drawer */}
+      {/* Arsenal, Perks & Fortifications Shop Drawer */}
       {shopOpen && selfP && (
         <div className="zs-shop-drawer">
-          <div className="zs-shop-title">
-            <span>ARSENAL CRATE (${selfP.cash})</span>
+          <div className="zs-shop-title tabular">
+            <span>ARSENAL &amp; BASE (${selfP.cash})</span>
             <button className="zs-icon-btn" style={{ padding: '4px 6px' }} onClick={() => setShopOpen(false)}>
               <X size={14} />
             </button>
@@ -611,23 +667,121 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             <div className="zs-shop-row">
               <div>
                 <div style={{ fontSize: 12, fontWeight: 800 }}>Field Supplies</div>
-                <div style={{ fontSize: 11, color: '#94A3B8' }}>Instant Medkit & Max Ammo</div>
+                <div style={{ fontSize: 11, color: '#94A3B8' }}>Medkit, Max Ammo &amp; Frags ({selfP.frags}/{MAX_FRAGS})</div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button
-                  className="zs-shop-btn"
-                  disabled={selfP.cash < MED_COST || selfP.hp >= selfP.maxHp || selfP.downed}
-                  onClick={() => dispatchAction('buy_med')}
-                >
-                  Heal ${MED_COST}
-                </button>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              <button
+                className="zs-shop-btn"
+                disabled={selfP.cash < MED_COST || selfP.hp >= selfP.maxHp || selfP.downed}
+                onClick={() => dispatchAction('buy_med')}
+              >
+                Heal ${MED_COST}
+              </button>
+              <button
+                className="zs-shop-btn amber"
+                disabled={selfP.cash < AMMO_COST || selfP.downed}
+                onClick={() => dispatchAction('buy_ammo')}
+              >
+                Ammo ${AMMO_COST}
+              </button>
+              <button
+                className="zs-shop-btn amber"
+                disabled={selfP.cash < FRAG_COST || selfP.frags >= MAX_FRAGS || selfP.downed}
+                onClick={() => dispatchAction('buy_frags')}
+              >
+                Frags ${FRAG_COST}
+              </button>
+              <button
+                className="zs-shop-btn"
+                disabled={selfP.cash < MINE_COST || selfP.mines >= MAX_MINES || selfP.downed}
+                onClick={() => dispatchAction('buy_mines')}
+              >
+                Mines ${MINE_COST}
+              </button>
+            </div>
+          </div>
+
+          {/* Mystery Box & Perimeter Airstrike */}
+          <div className="zs-shop-item">
+            <div style={{ fontSize: 12, fontWeight: 800, color: '#FACC15' }}>Tactical Support &amp; Mystery Box</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="zs-shop-row">
+                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Mystery Box (Random Gun / Mk Up)</span>
                 <button
                   className="zs-shop-btn amber"
-                  disabled={selfP.cash < AMMO_COST || selfP.downed}
-                  onClick={() => dispatchAction('buy_ammo')}
+                  disabled={selfP.cash < MYSTERY_BOX_COST || selfP.downed}
+                  onClick={() => dispatchAction('mystery_box')}
                 >
-                  Ammo ${AMMO_COST}
+                  Roll ${MYSTERY_BOX_COST}
                 </button>
+              </div>
+              <div className="zs-shop-row">
+                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Perimeter Airstrike (6 Bombs)</span>
+                <button
+                  className="zs-shop-btn amber"
+                  disabled={selfP.cash < AIRSTRIKE_COST || selfP.downed}
+                  onClick={() => dispatchAction('call_airstrike')}
+                >
+                  Strike ${AIRSTRIKE_COST}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Perks & Base Gate Fortification */}
+          <div className="zs-shop-item">
+            <div style={{ fontSize: 12, fontWeight: 800, color: '#38BDF8' }}>Perks &amp; Base Fortifications</div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="zs-shop-row">
+                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Juggernog (+60 Max HP)</span>
+                {selfP.perkJugg ? (
+                  <span style={{ fontSize: 10, fontWeight: 800, color: '#34D399' }}>ACTIVE</span>
+                ) : (
+                  <button
+                    className="zs-shop-btn"
+                    disabled={selfP.cash < JUGG_PERK_COST || selfP.downed}
+                    onClick={() => dispatchAction('buy_perk_jugg')}
+                  >
+                    Buy ${JUGG_PERK_COST}
+                  </button>
+                )}
+              </div>
+
+              <div className="zs-shop-row">
+                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Speed Cola (+35% Reload &amp; Move)</span>
+                {selfP.perkSpeed ? (
+                  <span style={{ fontSize: 10, fontWeight: 800, color: '#34D399' }}>ACTIVE</span>
+                ) : (
+                  <button
+                    className="zs-shop-btn"
+                    disabled={selfP.cash < SPEED_PERK_COST || selfP.downed}
+                    onClick={() => dispatchAction('buy_perk_speed')}
+                  >
+                    Buy ${SPEED_PERK_COST}
+                  </button>
+                )}
+              </div>
+
+              <div className="zs-shop-row">
+                <span style={{ fontSize: 11, color: '#CBD5E1' }}>
+                  {hudSnap?.gateTier === 3
+                    ? 'Gates: Tier 3 Plasma Laser'
+                    : hudSnap?.gateTier === 2
+                      ? 'Upgrade Gates → Plasma Laser'
+                      : 'Upgrade Gates → Steel (+45% HP)'}
+                </span>
+                {hudSnap && hudSnap.gateTier >= 3 ? (
+                  <span style={{ fontSize: 10, fontWeight: 800, color: '#38BDF8' }}>MAX TIER</span>
+                ) : (
+                  <button
+                    className="zs-shop-btn amber"
+                    disabled={selfP.cash < nextGateCost || selfP.downed}
+                    onClick={() => dispatchAction('upgrade_gates')}
+                  >
+                    Fortify ${nextGateCost}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -711,17 +865,20 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
           <div className="zs-ammo-panel">
             <div>
-              <div className="zs-ammo-sub" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+              <div className="zs-ammo-sub tabular" style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
                 <Heart size={12} color="#34D399" />
                 <span>HP {selfP.hp}/{selfP.maxHp}</span>
               </div>
-              <div className="zs-ammo-sub" style={{ marginTop: 4 }}>
+              <div className="zs-ammo-sub tabular" style={{ marginTop: 4, color: '#FB923C' }}>
+                FRAGS [G/RMB]: {selfP.frags}/{MAX_FRAGS} • MINES [F]: {selfP.mines}/{MAX_MINES}
+              </div>
+              <div className="zs-ammo-sub tabular" style={{ marginTop: 3 }}>
                 {selfP.dashCd > 0 ? `ROLL ${selfP.dashCd.toFixed(1)}s` : 'ROLL [SPACE] READY'}
               </div>
             </div>
 
             <div style={{ textAlign: 'right' }}>
-              <div className="zs-ammo-big" style={{ color: selfP.reload > 0 ? '#38BDF8' : '#F8FAFC' }}>
+              <div className="zs-ammo-big tabular" style={{ color: selfP.reload > 0 ? '#38BDF8' : '#F8FAFC' }}>
                 {selfP.reload > 0 ? 'RELOAD' : `${selfP.ammo} / ${selfP.reserve < 0 ? '∞' : selfP.reserve}`}
               </div>
               <div className="zs-ammo-sub" style={{ marginTop: 3 }}>
@@ -743,13 +900,13 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                 <X size={15} />
               </button>
             </div>
-            <div style={{ fontSize: 13, lineHeight: 1.6, color: '#CBD5E1' }}>
-              <div><strong>WASD / Arrows:</strong> Move &nbsp;|&nbsp; <strong>Mouse + LMB:</strong> Aim & Shoot</div>
-              <div><strong>1 – 5:</strong> Switch Weapons &nbsp;|&nbsp; <strong>R:</strong> Reload &nbsp;|&nbsp; <strong>Space / Shift:</strong> Dodge Roll</div>
-              <div><strong>B:</strong> Open Arsenal Shop anywhere (buy/upgrade weapons, ammo, medkits)</div>
-              <div><strong>Hold E:</strong> Revive downed teammates (+$75), Repair damaged barricades (+$10), Deploy/Upgrade Auto-Turrets on corner pads, or use Med/Ammo Station.</div>
+            <div style={{ fontSize: 13, lineHeight: 1.65, color: '#CBD5E1' }}>
+              <div><strong>WASD / Arrows:</strong> Move &nbsp;|&nbsp; <strong>LMB:</strong> Shoot &nbsp;|&nbsp; <strong>G / Right-Click:</strong> Frag OVER Walls &nbsp;|&nbsp; <strong>F:</strong> Shock Mine</div>
+              <div><strong>1 – 6:</strong> Switch Weapons (incl. Vulcan Minigun) &nbsp;|&nbsp; <strong>R:</strong> Reload &nbsp;|&nbsp; <strong>Space / Shift:</strong> Dodge Roll</div>
+              <div><strong>B:</strong> Open Arsenal Shop (Weapons, Mystery Box, Airstrike, Juggernog HP, Speed Cola, Steel/Laser Gates)</div>
+              <div><strong>Hold E:</strong> Revive downed allies (+$80), Repair gates (+$12), Build/Upgrade <strong>Elevated Watchtowers</strong> (shoot OVER walls!), or use Med/Ammo.</div>
               <div style={{ marginTop: 8, color: '#FDE68A' }}>
-                <strong>Tip:</strong> Every 3rd wave spawns an armored Juggernaut Boss. Keep perimeter barricades repaired and deploy corner turrets to hold the compound!
+                <strong>Pro Tip:</strong> Upgrade Corner Watchtowers to Mk II (Piercing) and Mk III (Inferno AoE Mortar), and grab dropped Supply Crates (Max Ammo, 2X Cash, Insta-Kill, Nuke)!
               </div>
             </div>
           </div>
@@ -793,9 +950,9 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                       <td style={{ fontWeight: 700, color: p.color }}>
                         {p.name} {p.isBot ? '(AI)' : ''}
                       </td>
-                      <td>{p.kills}</td>
-                      <td>{p.revives}</td>
-                      <td style={{ color: '#4ADE80' }}>${p.cash}</td>
+                      <td className="tabular">{p.kills}</td>
+                      <td className="tabular">{p.revives}</td>
+                      <td className="tabular" style={{ color: '#4ADE80' }}>${p.cash}</td>
                     </tr>
                   ))}
               </tbody>
