@@ -265,6 +265,148 @@ function drawScene(
     return;
   }
 
+  if (key === 'strike16') {
+    ctx.fillStyle = '#0B0F1A'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 1.6;
+    const rx = w * 0.32, ry = h * 0.24, rw = w * 0.36, rh = h * 0.48;
+    ctx.strokeRect(rx, ry, rw, rh);
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(rx, ry);
+    ctx.moveTo(w, 0); ctx.lineTo(rx + rw, ry);
+    ctx.moveTo(0, h); ctx.lineTo(rx, ry + rh);
+    ctx.moveTo(w, h); ctx.lineTo(rx + rw, ry + rh);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(245,158,11,0.22)';
+    ctx.fillRect(rx + rw * 0.12, ry + rh * 0.45, rw * 0.28, rh * 0.55);
+    const cx = w * 0.5 + Math.sin(t * 1.4) * 14;
+    const cy = h * 0.5 + Math.cos(t * 1.1) * 8;
+    ctx.strokeStyle = '#34D399'; ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(cx - 12, cy); ctx.lineTo(cx - 4, cy);
+    ctx.moveTo(cx + 4, cy); ctx.lineTo(cx + 12, cy);
+    ctx.moveTo(cx, cy - 12); ctx.lineTo(cx, cy - 4);
+    ctx.moveTo(cx, cy + 4); ctx.lineTo(cx, cy + 12);
+    ctx.stroke();
+    return;
+  }
+
+  if (key === 'shadowsignal') {
+    ctx.fillStyle = '#080B14'; ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5;
+    const sweep = (t * 1.1) % (Math.PI * 2);
+    ctx.strokeStyle = 'rgba(56,189,248,0.22)';
+    for (const r of [24, 48, 72]) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(251,113,133,0.18)';
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, 74, sweep, sweep + 0.7); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#FB7185';
+    ctx.beginPath(); ctx.arc(cx + Math.cos(sweep + 0.35) * 44, cy + Math.sin(sweep + 0.35) * 44, 5, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+
+  if (key === 'zombiesiege') {
+    ctx.fillStyle = '#09120F'; ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5;
+    ctx.strokeStyle = 'rgba(52,211,153,0.45)'; ctx.lineWidth = 2;
+    ctx.strokeRect(cx - 26, cy - 22, 52, 44);
+    ctx.fillStyle = '#38BDF8';
+    ctx.beginPath(); ctx.arc(cx, cy, 6, 0, Math.PI * 2); ctx.fill();
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + t * 0.4;
+      const d = 78 - ((t * 22 + i * 11) % 42);
+      ctx.fillStyle = '#34D399';
+      ctx.beginPath(); ctx.arc(cx + Math.cos(a) * d, cy + Math.sin(a) * d, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+    return;
+  }
+
+  if (key === 'chaosdeck') {
+    ctx.fillStyle = '#100B1C'; ctx.fillRect(0, 0, w, h);
+    const cols = ['#F43F5E', '#38BDF8', '#FACC15', '#34D399'];
+    const cx = w * 0.5, cy = h * 0.56;
+    cols.forEach((c, i) => {
+      ctx.save();
+      ctx.translate(cx + (i - 1.5) * 22, cy);
+      ctx.rotate((i - 1.5) * 0.18 + Math.sin(t * 2 + i) * 0.04);
+      ctx.fillStyle = c;
+      ctx.fillRect(-16, -26, 32, 48);
+      ctx.strokeStyle = '#F8FAFC'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(-16, -26, 32, 48);
+      ctx.restore();
+    });
+    return;
+  }
+
+  if (key === 'skyfall') {
+    ctx.fillStyle = '#080D1B'; ctx.fillRect(0, 0, w, h);
+    const r = 16;
+    for (let row = 0; row < 4; row++) {
+      for (let col = 0; col < 7; col++) {
+        const x = w * 0.16 + col * 34 + (row % 2 ? 17 : 0);
+        const y = h * 0.22 + row * 28;
+        const drop = Math.sin(t * 2 + row * 1.3 + col * 0.9) > 0.72;
+        if (drop) continue;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (Math.PI / 3) * i - Math.PI / 6;
+          const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+          if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = (row + col) % 2 === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(244,114,182,0.18)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(56,189,248,0.55)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+    return;
+  }
+
+  if (key === 'airhockey') {
+    ctx.fillStyle = '#070E1A'; ctx.fillRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5, rad = Math.min(w, h) * 0.38;
+    ctx.beginPath();
+    for (let i = 0; i < 8; i++) {
+      const a = (Math.PI * 2 * i) / 8 + Math.PI / 8;
+      const px = cx + Math.cos(a) * rad, py = cy + Math.sin(a) * rad;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.strokeStyle = '#22D3EE'; ctx.lineWidth = 2.5; ctx.stroke();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath(); ctx.arc(cx + Math.cos(t * 3.1) * 28, cy + Math.sin(t * 2.4) * 22, 6, 0, Math.PI * 2); ctx.fill();
+    return;
+  }
+
+  if (key === 'heistcrew') {
+    ctx.fillStyle = '#0A0D16'; ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(244,63,94,0.7)'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 4; i++) {
+      const y = h * (0.24 + i * 0.17);
+      ctx.beginPath(); ctx.moveTo(w * 0.18, y); ctx.lineTo(w * 0.82, y + Math.sin(t * 1.8 + i) * 14); ctx.stroke();
+    }
+    ctx.fillStyle = '#F59E0B';
+    ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, 16, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#0A0D16'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(w * 0.5, h * 0.5, 9, t, t + 4.2); ctx.stroke();
+    return;
+  }
+
+  if (key === 'paintball') {
+    ctx.fillStyle = '#0B0F1A'; ctx.fillRect(0, 0, w, h);
+    const splats = [
+      [0.24, 0.35, 18, '#FB7185'],
+      [0.72, 0.62, 22, '#34D399'],
+      [0.48, 0.45, 15, '#38BDF8'],
+      [0.64, 0.28, 14, '#FB7185']
+    ];
+    for (const [rx, ry, rad, col] of splats) {
+      ctx.fillStyle = col as string;
+      ctx.globalAlpha = 0.42;
+      ctx.beginPath(); ctx.arc((rx as number) * w, (ry as number) * h, (rad as number) + Math.sin(t * 2) * 2, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    return;
+  }
+
   // Fallback custom external cartridge geometric banner
   const g = ctx.createLinearGradient(0, 0, w, h);
   g.addColorStop(0, '#0B1325');
@@ -303,7 +445,7 @@ export const GameArtCanvas: React.FC<GameArtCanvasProps> = ({
     const renderFrame = (timeSec: number) => {
       const rect = cv.getBoundingClientRect();
       if (rect.width < 4 || rect.height < 4) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
       const tw = Math.round(rect.width * dpr);
       const th = Math.round(rect.height * dpr);
       if (cv.width !== tw || cv.height !== th) {
@@ -326,8 +468,12 @@ export const GameArtCanvas: React.FC<GameArtCanvasProps> = ({
     });
     io.observe(cv);
 
+    let lastDraw = 0;
     const loop = (now: number) => {
-      if (visible) renderFrame(now / 1000);
+      if (visible && now - lastDraw >= 40) {
+        lastDraw = now;
+        renderFrame(now / 1000);
+      }
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
