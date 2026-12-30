@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   HelpCircle,
   LogOut,
   RotateCcw,
   Square,
   Trophy,
+  Users,
   Volume2,
   VolumeX,
   Zap
@@ -64,6 +66,23 @@ interface FloatingCallout {
   color: string;
   life: number;
   maxLife: number;
+}
+
+interface CarGhost {
+  x: number;
+  y: number;
+  angle: number;
+  color: string;
+  life: number;
+  maxLife: number;
+}
+
+interface CrowdLight {
+  x: number;
+  y: number;
+  phase: number;
+  baseCol: string;
+  tier: number;
 }
 
 interface HudSnapshot {
@@ -162,10 +181,22 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
   const particlesRef = useRef<Particle[]>([]);
   const ringsRef = useRef<ShockwaveRing[]>([]);
   const calloutsRef = useRef<FloatingCallout[]>([]);
+  const ghostsRef = useRef<CarGhost[]>([]);
   const ballTrailsRef = useRef<Map<number, { x: number; y: number; speed: number }[]>>(new Map());
   const shakeRef = useRef<{ mag: number; x: number; y: number }>({ mag: 0, x: 0, y: 0 });
   const flashAlphaRef = useRef<{ alpha: number; color: string }>({ alpha: 0, color: '#FFFFFF' });
+  const chromaRef = useRef<number>(0);
+  const speedLinesRef = useRef<number>(0);
+  const hitStopRef = useRef<number>(0);
   const netImpulseRef = useRef<{ left: number; right: number }>({ left: 0, right: 0 });
+  const camSmoothRef = useRef<{ x: number; y: number; zoom: number; init: boolean }>({
+    x: 630,
+    y: 380,
+    zoom: 1,
+    init: false
+  });
+  const fireworkCooldownRef = useRef<number>(0);
+  const lastTensionSecRef = useRef<number>(99);
   const goBannerUntilRef = useRef<number>(0);
   const cameraTransformRef = useRef<{ scale: number; ox: number; oy: number; W: number; H: number }>({
     scale: 1,
@@ -194,6 +225,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     }
   });
   const [showHelp, setShowHelp] = useState(false);
+  const [showTeams, setShowTeams] = useState(false);
   const [showGoBanner, setShowGoBanner] = useState(false);
   const [hud, setHud] = useState<HudSnapshot>({
     phase: 'countdown',
@@ -288,7 +320,26 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
           if (ev.actorId === roomMetaRef.current.selfId || ev.intensity > 0.7) {
             audio?.playDash();
           }
-          spawnBurst(ev.x, ev.y, 9, teamCol, 70, 190, 3.6, 0.28);
+          if (ev.actorId === roomMetaRef.current.selfId) {
+            speedLinesRef.current = Math.max(speedLinesRef.current, 0.72);
+          }
+          spawnBurst(ev.x, ev.y, 11, teamCol, 80, 220, 4.0, 0.3);
+          break;
+        }
+        case 'supersonic': {
+          audio?.playSupersonicCrack();
+          hitStopRef.current = Math.max(hitStopRef.current, 0.045);
+          chromaRef.current = Math.max(chromaRef.current, 0.65);
+          speedLinesRef.current = Math.max(speedLinesRef.current, 0.9);
+          shakeRef.current.mag = Math.min(22, shakeRef.current.mag + 9);
+          calloutsRef.current.push({
+            x: ev.x,
+            y: ev.y - 36,
+            text: ev.text || `${ev.value ?? 100} KM/H!`,
+            color: '#FDE047',
+            life: 0.95,
+            maxLife: 0.95
+          });
           break;
         }
         case 'post': {
@@ -383,21 +434,24 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
           audio?.playGoalExplosion();
           const goalColor = ev.team === 'A' ? TEAM_CYAN : TEAM_VIOLET;
           const secondary = ev.team === 'A' ? '#FDE047' : '#F472B6';
-          flashAlphaRef.current = { alpha: 0.38, color: goalColor };
-          shakeRef.current.mag = 28;
-          if (ev.team === 'A') netImpulseRef.current.right = 1.0;
-          else netImpulseRef.current.left = 1.0;
+          hitStopRef.current = 0.09; // Dramatic 90ms cinema impact freeze!
+          chromaRef.current = 1.0;
+          speedLinesRef.current = 1.0;
+          flashAlphaRef.current = { alpha: 0.44, color: goalColor };
+          shakeRef.current.mag = 34;
+          if (ev.team === 'A') netImpulseRef.current.right = 1.25;
+          else netImpulseRef.current.left = 1.25;
 
           // Multi-layered shockwave rings
           ringsRef.current.push(
-            { x: ev.x, y: ev.y, r: 16, maxR: 520, life: 0.85, maxLife: 0.85, color: '#FFFFFF', lineWidth: 7 },
-            { x: ev.x, y: ev.y, r: 12, maxR: 720, life: 1.25, maxLife: 1.25, color: goalColor, lineWidth: 5 },
-            { x: ev.x, y: ev.y, r: 10, maxR: 420, life: 0.65, maxLife: 0.65, color: secondary, lineWidth: 3.5 }
+            { x: ev.x, y: ev.y, r: 16, maxR: 560, life: 0.88, maxLife: 0.88, color: '#FFFFFF', lineWidth: 8 },
+            { x: ev.x, y: ev.y, r: 12, maxR: 820, life: 1.35, maxLife: 1.35, color: goalColor, lineWidth: 6 },
+            { x: ev.x, y: ev.y, r: 10, maxR: 460, life: 0.7, maxLife: 0.7, color: secondary, lineWidth: 4 }
           );
-          // Confetti & energy sparks blast!
-          spawnBurst(ev.x, ev.y, 75, goalColor, 180, 760, 7.5, 1.45);
-          spawnBurst(ev.x, ev.y, 40, secondary, 140, 620, 5.5, 1.25);
-          spawnBurst(ev.x, ev.y, 28, '#FFFFFF', 220, 840, 5, 0.9);
+          // Confetti & electric laser-shatter shards!
+          spawnBurst(ev.x, ev.y, 90, goalColor, 180, 840, 8, 1.55);
+          spawnBurst(ev.x, ev.y, 48, secondary, 140, 680, 6, 1.35);
+          spawnBurst(ev.x, ev.y, 34, '#FFFFFF', 240, 920, 5.2, 0.95);
           break;
         }
       }
@@ -577,6 +631,28 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     setMuted(next);
   }, [muted]);
 
+  const handleSwapPlayerTeam = useCallback(
+    (carId: string, currentTeam: 'A' | 'B') => {
+      if (!room.isHost || !simRef.current) return;
+      const nextTeam: 'A' | 'B' = currentTeam === 'A' ? 'B' : 'A';
+      const changed = simRef.current.setCarTeam(carId, nextTeam);
+      if (!changed) return;
+      audioRef.current?.unlock();
+      ballTrailsRef.current.clear();
+      ghostsRef.current = [];
+      const snap = simRef.current.buildSnapshot(true);
+      currSnapRef.current = snap;
+      prevSnapRef.current = snap;
+      currSnapRecvAtRef.current = performance.now();
+      window.lanforge?.lan?.sendGamePacket?.(snap);
+      // Persist to lobby roster as well if this is a lobby player/bot
+      if (roomMetaRef.current.players.some((p) => p.id === carId)) {
+        void window.lanforge?.lan?.hostSetPlayerTeam?.(carId, nextTeam);
+      }
+    },
+    [room.isHost]
+  );
+
   const handleRematch = useCallback(() => {
     if (!room.isHost || !simRef.current) return;
     audioRef.current?.unlock();
@@ -611,6 +687,24 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     let lastHudUpdate = 0;
     let padsCache: BoostPadDef[] = [];
     let padsArenaKey = '';
+    let crowdCache: CrowdLight[] = [];
+
+    const buildCrowdLights = (arena: ArenaDims): CrowdLight[] => {
+      const lights: CrowdLight[] = [];
+      const W = arena.width;
+      const H = arena.height;
+      const tiers = [62, 108];
+      tiers.forEach((off, tier) => {
+        const countX = 24 + tier * 6;
+        for (let i = 0; i <= countX; i++) {
+          const x = -40 + ((W + 80) * i) / countX;
+          const baseCol = x < W * 0.48 ? TEAM_CYAN : x > W * 0.52 ? TEAM_VIOLET : '#F8FAFC';
+          lights.push({ x, y: -off, phase: i * 0.7 + tier, baseCol, tier });
+          lights.push({ x, y: H + off, phase: i * 0.9 + tier + 2, baseCol, tier });
+        }
+      });
+      return lights;
+    };
 
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
@@ -771,6 +865,24 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.stroke();
       }
 
+      ctx.restore();
+
+      // Draw shimmering goal-line laser curtains!
+      const laserPulse = 0.45 + Math.sin(nowSec * 7.5) * 0.25;
+      ctx.save();
+      ctx.strokeStyle = `rgba(34, 211, 238, ${laserPulse})`;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([10, 8]);
+      ctx.beginPath();
+      ctx.moveTo(0, gTop + 6);
+      ctx.lineTo(0, gBot - 6);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(168, 85, 247, ${laserPulse})`;
+      ctx.beginPath();
+      ctx.moveTo(W, gTop + 6);
+      ctx.lineTo(W, gBot - 6);
+      ctx.stroke();
       ctx.restore();
 
       // Draw recessed Goal Pockets + deformable energy net mesh!
@@ -945,8 +1057,32 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       const teamDark = car.team === 'A' ? '#0C4A6E' : '#4C1D95';
       const isDashing = car.dashTimer > 0;
 
+      // Spawn neon afterimage ghost during Power-Dash or high-speed Turbo Boost
+      if ((isDashing || car.boosting) && Math.random() < (isDashing ? 0.65 : 0.28)) {
+        if (ghostsRef.current.length > 60) ghostsRef.current.shift();
+        ghostsRef.current.push({
+          x: car.x,
+          y: car.y,
+          angle: car.angle,
+          color: isDashing ? '#FDE047' : teamCol,
+          life: isDashing ? 0.24 : 0.16,
+          maxLife: isDashing ? 0.24 : 0.16
+        });
+      }
+
       ctx.save();
       ctx.translate(car.x, car.y);
+
+      // Real-time pitch floor light reflection pool under boosting/dashing car!
+      if (car.boosting || isDashing) {
+        const floorGlow = ctx.createRadialGradient(0, 0, 4, 0, 0, isDashing ? 74 : 58);
+        floorGlow.addColorStop(0, isDashing ? 'rgba(253, 224, 71, 0.26)' : car.team === 'A' ? 'rgba(34, 211, 238, 0.22)' : 'rgba(168, 85, 247, 0.22)');
+        floorGlow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = floorGlow;
+        ctx.beginPath();
+        ctx.arc(0, 0, isDashing ? 74 : 58, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Diegetic local player boost + dash ring around car so eyes stay on pitch!
       if (isSelf) {
@@ -1153,6 +1289,25 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       ctx.save();
       ctx.translate(ball.x, ball.y);
 
+      // Real-time pitch floor light pool under ball (intense when supersonic!)
+      const ballLightR = ball.radius * (isSuper ? 3.8 : 2.4);
+      const ballFloor = ctx.createRadialGradient(0, 0, ball.radius * 0.2, 0, 0, ballLightR);
+      ballFloor.addColorStop(
+        0,
+        isSuper
+          ? 'rgba(253, 224, 71, 0.34)'
+          : ball.lastTeam === 'A'
+            ? 'rgba(34, 211, 238, 0.2)'
+            : ball.lastTeam === 'B'
+              ? 'rgba(168, 85, 247, 0.2)'
+              : 'rgba(244, 247, 254, 0.14)'
+      );
+      ballFloor.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      ctx.fillStyle = ballFloor;
+      ctx.beginPath();
+      ctx.arc(0, 0, ballLightR, 0, Math.PI * 2);
+      ctx.fill();
+
       // Soft contact shadow
       ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
       ctx.beginPath();
@@ -1254,26 +1409,30 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         const sim = simRef.current;
         sim.setInput(selfId, localInput);
 
-        accumulator += rawDt;
-        let stepped = 0;
-        while (accumulator >= SIM_DT && stepped < 4) {
-          sim.step();
-          accumulator -= SIM_DT;
-          stepped++;
-          if (sim.tick % SNAPSHOT_EVERY_TICKS === 0) {
-            const snap = sim.buildSnapshot(true);
-            prevSnapRef.current = currSnapRef.current ?? snap;
-            currSnapRef.current = snap;
-            currSnapRecvAtRef.current = nowMs;
-            if (snap.ev.length > 0) {
-              for (const ev of snap.ev) {
-                if (ev.seq > lastProcessedEventSeqRef.current) {
-                  lastProcessedEventSeqRef.current = ev.seq;
-                  handleVisualEvent(ev);
+        if (hitStopRef.current > 0) {
+          hitStopRef.current = Math.max(0, hitStopRef.current - rawDt);
+        } else {
+          accumulator += rawDt;
+          let stepped = 0;
+          while (accumulator >= SIM_DT && stepped < 4) {
+            sim.step();
+            accumulator -= SIM_DT;
+            stepped++;
+            if (sim.tick % SNAPSHOT_EVERY_TICKS === 0) {
+              const snap = sim.buildSnapshot(true);
+              prevSnapRef.current = currSnapRef.current ?? snap;
+              currSnapRef.current = snap;
+              currSnapRecvAtRef.current = nowMs;
+              if (snap.ev.length > 0) {
+                for (const ev of snap.ev) {
+                  if (ev.seq > lastProcessedEventSeqRef.current) {
+                    lastProcessedEventSeqRef.current = ev.seq;
+                    handleVisualEvent(ev);
+                  }
                 }
               }
+              window.lanforge?.lan?.sendGamePacket?.(snap);
             }
-            window.lanforge?.lan?.sendGamePacket?.(snap);
           }
         }
 
@@ -1355,24 +1514,82 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       if (key !== padsArenaKey) {
         padsArenaKey = key;
         padsCache = createBoostPads(arena);
+        crowdCache = buildCrowdLights(arena);
       }
 
-      // Compute responsive letterbox transform leaving room for recessed goal nets
-      const padX = arena.goalDepth + 28;
-      const padY = 26;
-      let scale = Math.min(width / (arena.width + padX * 2), height / (arena.height + padY * 2));
-      let focusX = arena.width * 0.5;
-      let focusY = arena.height * 0.5;
+      // Final-10s clutch tension heartbeat tick!
+      if (view.snap.ph === 'playing' && view.snap.ot === 0 && view.snap.tm <= 10 && view.snap.tm > 0) {
+        const secInt = Math.ceil(view.snap.tm);
+        if (secInt < lastTensionSecRef.current) {
+          lastTensionSecRef.current = secInt;
+          audioRef.current?.playTensionTick();
+        }
+      } else if (view.snap.tm > 11) {
+        lastTensionSecRef.current = 99;
+      }
 
-      // Subtle celebratory slow-mo zoom toward the goal explosion!
+      // Victory stadium fireworks!
+      if (view.snap.ph === 'finished') {
+        fireworkCooldownRef.current -= rawDt;
+        if (fireworkCooldownRef.current <= 0) {
+          fireworkCooldownRef.current = 0.42 + Math.random() * 0.38;
+          const fx = arena.width * (0.15 + Math.random() * 0.7);
+          const fy = arena.height * (0.15 + Math.random() * 0.7);
+          const winCol = view.snap.wn === 0 ? TEAM_CYAN : view.snap.wn === 1 ? TEAM_VIOLET : '#FBBF24';
+          spawnBurst(fx, fy, 28, winCol, 90, 380, 5.5, 1.1);
+          spawnBurst(fx, fy, 16, '#FDE047', 70, 300, 4.2, 0.9);
+          ringsRef.current.push({
+            x: fx,
+            y: fy,
+            r: 8,
+            maxR: 135,
+            life: 0.65,
+            maxLife: 0.65,
+            color: winCol,
+            lineWidth: 2.5
+          });
+        }
+      }
+
+      // Compute responsive letterbox transform + Dynamic Cinema Ball-Cam & Penalty-Box Tension Zoom!
+      const padX = arena.goalDepth + 34;
+      const padY = 40;
+      const baseScale = Math.min(width / (arena.width + padX * 2), height / (arena.height + padY * 2));
+      let targetFocusX = arena.width * 0.5;
+      let targetFocusY = arena.height * 0.5;
+      let targetZoom = 1.0;
+
       if (view.snap.ph === 'goal' && view.snap.gb) {
         const progress = 1 - view.snap.gb.tr / Math.max(0.01, view.snap.gb.mt);
-        const zoomFactor = 1 + Math.sin(Math.min(1, progress) * Math.PI) * 0.085;
-        scale *= zoomFactor;
-        const blend = 0.24 * Math.sin(Math.min(1, progress) * Math.PI);
-        focusX = focusX + (view.snap.gb.x - focusX) * blend;
-        focusY = focusY + (view.snap.gb.y - focusY) * blend;
+        const arc = Math.sin(Math.min(1, progress) * Math.PI);
+        targetZoom = 1 + arc * 0.14;
+        targetFocusX = arena.width * 0.5 + (view.snap.gb.x - arena.width * 0.5) * (0.34 * arc);
+        targetFocusY = arena.height * 0.5 + (view.snap.gb.y - arena.height * 0.5) * (0.3 * arc);
+      } else if (view.snap.ph === 'playing' && view.balls.length > 0) {
+        // Subtle live broadcast ball tracking + goalmouth tension zoom!
+        const b = view.balls[0];
+        targetFocusX = arena.width * 0.5 + (b.x - arena.width * 0.5) * 0.065;
+        targetFocusY = arena.height * 0.5 + (b.y - arena.height * 0.5) * 0.055;
+        const nearGoal = b.x < arena.width * 0.2 || b.x > arena.width * 0.8;
+        const ballSpd = Math.hypot(b.vx, b.vy);
+        targetZoom = nearGoal ? 1.038 : ballSpd > SUPERSONIC_BALL_SPEED ? 1.022 : 1.0;
       }
+
+      const cs = camSmoothRef.current;
+      if (!cs.init) {
+        cs.x = targetFocusX;
+        cs.y = targetFocusY;
+        cs.zoom = targetZoom;
+        cs.init = true;
+      } else {
+        const smooth = 1 - Math.exp(-5.5 * rawDt);
+        cs.x += (targetFocusX - cs.x) * smooth;
+        cs.y += (targetFocusY - cs.y) * smooth;
+        cs.zoom += (targetZoom - cs.zoom) * smooth;
+      }
+      const scale = baseScale * cs.zoom;
+      const focusX = cs.x;
+      const focusY = cs.y;
 
       // Damped camera shake spring
       const sh = shakeRef.current;
@@ -1398,7 +1615,72 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       ctx.translate(ox, oy);
       ctx.scale(scale, scale);
 
+      // Animated Stadium Crowd Perimeter Lights (wave strobe on goals, amber pulse in OT!)
+      const isGoalCeleb = view.snap.ph === 'goal' && view.snap.gb;
+      const celebColor = isGoalCeleb ? (view.snap.gb!.tm === 0 ? TEAM_CYAN : TEAM_VIOLET) : null;
+      for (const cl of crowdCache) {
+        const wave = isGoalCeleb
+          ? 0.45 + 0.55 * Math.sin(nowSec * 16 - cl.x * 0.015 + cl.phase)
+          : view.snap.ot === 1
+            ? 0.35 + 0.45 * Math.sin(nowSec * 5 + cl.phase)
+            : 0.16 + 0.22 * Math.sin(nowSec * 2.2 + cl.phase);
+        ctx.fillStyle = celebColor ?? (view.snap.ot === 1 ? '#FBBF24' : cl.baseCol);
+        ctx.globalAlpha = Math.max(0.06, Math.min(0.92, wave));
+        ctx.beginPath();
+        ctx.arc(cl.x, cl.y, cl.tier === 0 ? 3.2 : 2.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
       drawArena(arena, padsCache, view.snap.pd, view.snap.ib === 1, nowSec);
+
+      // Sweeping Volumetric Corner Floodlight Beams (converge onto goal during celebrations!)
+      const drawSpotlight = (sx: number, sy: number, tx: number, ty: number, col: string, alpha: number) => {
+        ctx.save();
+        const ang = Math.atan2(ty - sy, tx - sx);
+        const dist = Math.hypot(tx - sx, ty - sy);
+        const spread = isGoalCeleb ? 0.16 : 0.22;
+        const grad = ctx.createLinearGradient(sx, sy, tx, ty);
+        grad.addColorStop(0, col);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = alpha;
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + Math.cos(ang - spread) * dist, sy + Math.sin(ang - spread) * dist);
+        ctx.lineTo(sx + Math.cos(ang + spread) * dist, sy + Math.sin(ang + spread) * dist);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      };
+      const spotTargetX = isGoalCeleb ? view.snap.gb!.x : arena.width * 0.5 + Math.sin(nowSec * 0.6) * 260;
+      const spotTargetY = isGoalCeleb ? view.snap.gb!.y : arena.height * 0.5 + Math.cos(nowSec * 0.5) * 140;
+      const spotAlpha = isGoalCeleb ? 0.18 : 0.055;
+      drawSpotlight(-60, -60, spotTargetX, spotTargetY, celebColor ?? TEAM_CYAN, spotAlpha);
+      drawSpotlight(arena.width + 60, -60, spotTargetX, spotTargetY, celebColor ?? TEAM_VIOLET, spotAlpha);
+      drawSpotlight(-60, arena.height + 60, spotTargetX, spotTargetY, celebColor ?? TEAM_CYAN, spotAlpha * 0.8);
+      drawSpotlight(arena.width + 60, arena.height + 60, spotTargetX, spotTargetY, celebColor ?? TEAM_VIOLET, spotAlpha * 0.8);
+
+      // Update & draw car neon ghost afterimages
+      for (let i = ghostsRef.current.length - 1; i >= 0; i--) {
+        const g = ghostsRef.current[i];
+        g.life -= rawDt;
+        if (g.life <= 0) {
+          ghostsRef.current.splice(i, 1);
+          continue;
+        }
+        const a = (g.life / g.maxLife) * 0.36;
+        ctx.save();
+        ctx.translate(g.x, g.y);
+        ctx.rotate(g.angle);
+        ctx.globalAlpha = a;
+        ctx.strokeStyle = g.color;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(-22, -16.5, 45, 33, 12);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // Update & draw shockwave rings
       for (let i = ringsRef.current.length - 1; i >= 0; i--) {
@@ -1477,7 +1759,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
 
       ctx.restore();
 
-      // Screen impact flash vignette
+      // Screen impact flash vignette + Chromatic Edge Split + Anime Radial Speed Lines!
       if (flashAlphaRef.current.alpha > 0.005) {
         ctx.save();
         ctx.globalAlpha = flashAlphaRef.current.alpha;
@@ -1485,6 +1767,46 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
         ctx.fillRect(0, 0, width, height);
         ctx.restore();
         flashAlphaRef.current.alpha *= Math.exp(-4.5 * rawDt);
+      }
+
+      if (chromaRef.current > 0.02) {
+        ctx.save();
+        const c = chromaRef.current;
+        const edgeW = 14 + c * 22;
+        const leftG = ctx.createLinearGradient(0, 0, edgeW, 0);
+        leftG.addColorStop(0, `rgba(34, 211, 238, ${c * 0.42})`);
+        leftG.addColorStop(1, 'rgba(34, 211, 238, 0)');
+        ctx.fillStyle = leftG;
+        ctx.fillRect(0, 0, edgeW, height);
+
+        const rightG = ctx.createLinearGradient(width, 0, width - edgeW, 0);
+        rightG.addColorStop(0, `rgba(168, 85, 247, ${c * 0.42})`);
+        rightG.addColorStop(1, 'rgba(168, 85, 247, 0)');
+        ctx.fillStyle = rightG;
+        ctx.fillRect(width - edgeW, 0, edgeW, height);
+        ctx.restore();
+        chromaRef.current *= Math.exp(-5.2 * rawDt);
+      }
+
+      if (speedLinesRef.current > 0.03) {
+        ctx.save();
+        const sl = speedLinesRef.current;
+        const cx0 = width * 0.5;
+        const cy0 = height * 0.5;
+        const maxR = Math.hypot(cx0, cy0);
+        ctx.strokeStyle = `rgba(224, 242, 254, ${sl * 0.24})`;
+        ctx.lineWidth = 2;
+        const rays = 28;
+        for (let i = 0; i < rays; i++) {
+          const a = (i / rays) * Math.PI * 2 + Math.sin(nowSec * 30 + i) * 0.03;
+          const inner = maxR * (0.64 + (i % 3) * 0.07);
+          ctx.beginPath();
+          ctx.moveTo(cx0 + Math.cos(a) * inner, cy0 + Math.sin(a) * inner);
+          ctx.lineTo(cx0 + Math.cos(a) * maxR, cy0 + Math.sin(a) * maxR);
+          ctx.stroke();
+        }
+        ctx.restore();
+        speedLinesRef.current *= Math.exp(-5.8 * rawDt);
       }
 
       // Clear ball comet trails when resetting on kickoff countdown
@@ -1608,8 +1930,25 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
 
           <button
             type="button"
+            className={`nbs-icon-btn ${showTeams ? 'is-active' : ''}`}
+            onClick={() => {
+              setShowTeams((v) => !v);
+              setShowHelp(false);
+            }}
+            title="View or switch player teams"
+            aria-label="Toggle teams roster"
+          >
+            <Users size={14} />
+            Teams
+          </button>
+
+          <button
+            type="button"
             className={`nbs-icon-btn ${showHelp ? 'is-active' : ''}`}
-            onClick={() => setShowHelp((v) => !v)}
+            onClick={() => {
+              setShowHelp((v) => !v);
+              setShowTeams(false);
+            }}
             title="Controls guide (H)"
             aria-label="Toggle controls guide"
           >
@@ -1652,7 +1991,15 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
       </header>
 
       {/* Main High-FPS Stadium Canvas Stage */}
-      <div className="nbs-stage-wrap" ref={wrapRef}>
+      <div
+        className={`nbs-stage-wrap ${
+          hud.phase === 'goal' || hud.phase === 'overtime' || hud.phase === 'finished' ? 'is-cinema' : ''
+        }`}
+        ref={wrapRef}
+      >
+        <div className="nbs-letterbox-top" aria-hidden="true" />
+        <div className="nbs-letterbox-bot" aria-hidden="true" />
+
         <canvas
           ref={canvasRef}
           className="nbs-canvas"
@@ -1660,6 +2007,54 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
           onPointerUp={handlePointerUp}
           onContextMenu={(e) => e.preventDefault()}
         />
+
+        {/* Live In-Match Teams Drawer */}
+        {showTeams && (
+          <div className="nbs-teams-popover">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <span style={{ fontWeight: 800, color: '#F4F7FE', fontSize: '0.84rem' }}>
+                Match Lineup
+              </span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.64rem', color: '#8898B6' }}>
+                {room.isHost ? 'CLICK PLAYER TO SWAP' : 'HOST CONTROLS TEAMS'}
+              </span>
+            </div>
+
+            <div className="nbs-teams-cols">
+              {(['A', 'B'] as const).map((side) => {
+                const members = hud.players.filter((p) => p.team === side);
+                const isCyan = side === 'A';
+                return (
+                  <div key={side} className={`nbs-teams-col ${isCyan ? 'is-cyan' : 'is-violet'}`}>
+                    <div className="nbs-teams-col-head" style={{ color: isCyan ? TEAM_CYAN : TEAM_VIOLET }}>
+                      <span>{isCyan ? 'CYAN' : 'VIOLET'}</span>
+                      <span className="tabular">{members.length}</span>
+                    </div>
+                    {members.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        disabled={!room.isHost}
+                        className="nbs-team-member-btn"
+                        onClick={() => handleSwapPlayerTeam(p.id, p.team)}
+                        title={room.isHost ? `Move ${p.name} to ${isCyan ? 'Violet' : 'Cyan'}` : p.name}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {p.name}
+                          {p.isBot ? ' (AI)' : ''}
+                        </span>
+                        {room.isHost && <ArrowLeftRight size={11} color="#94A3B8" />}
+                      </button>
+                    ))}
+                    {members.length === 0 && (
+                      <div style={{ fontSize: '0.7rem', color: '#64748B', padding: '4px 2px' }}>Empty</div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         {/* Controls Guide Popover */}
         {showHelp && (
@@ -1725,7 +2120,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
               }`}
             >
               <div className="nbs-goal-kicker">
-                {hud.goalBanner.og === 1 ? 'OWN GOAL DEFLECTION' : 'SHOCKWAVE STRIKE'}
+                {hud.goalBanner.tg || (hud.goalBanner.og === 1 ? 'OWN GOAL DEFLECTION' : 'SHOCKWAVE STRIKE')}
               </div>
               <div className="nbs-goal-title">
                 {hud.goalBanner.tm === 0 ? 'CYAN GOAL!' : 'VIOLET GOAL!'}

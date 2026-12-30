@@ -546,6 +546,15 @@ export class LanEngine {
     return this.hostRoom;
   }
 
+  hostSetPlayerTeam(playerId: string, team: 'A' | 'B' | 'FFA'): ActiveRoomState | null {
+    if (!this.hostRoom) return null;
+    const target = this.hostRoom.players.find((p) => p.id === playerId);
+    if (!target) return this.hostRoom;
+    target.team = team === 'A' || team === 'B' ? team : 'FFA';
+    this.broadcastRoomState();
+    return this.hostRoom;
+  }
+
   hostSetStatus(status: 'lobby' | 'playing'): ActiveRoomState | null {
     if (!this.hostRoom) return null;
     this.hostRoom.status = status;

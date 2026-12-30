@@ -311,6 +311,9 @@ function registerIpc(): void {
   ipcMain.handle('lan:host-remove-player', (_ev, playerId: string) =>
     lanEngine?.hostRemovePlayer(playerId) ?? null
   );
+  ipcMain.handle('lan:host-set-player-team', (_ev, playerId: string, team: 'A' | 'B' | 'FFA') =>
+    lanEngine?.hostSetPlayerTeam(playerId, team) ?? null
+  );
   ipcMain.handle('lan:host-set-status', (_ev, status: 'lobby' | 'playing') => {
     const next = lanEngine?.hostSetStatus(status) ?? null;
     if (status === 'lobby' && deferredAutoPeer) {

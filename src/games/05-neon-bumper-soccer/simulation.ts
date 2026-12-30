@@ -204,6 +204,11 @@ export class SoccerSimulation {
         this.emit('wall', x, y, clamp(speed / 650, 0.15, 1), undefined, undefined, isBall ? 1 : 0);
       },
       onPostHit: (x, y, speed) => {
+        for (const b of this.balls) {
+          if (Math.hypot(b.x - x, b.y - y) < b.radius + 36) {
+            b.lastPostTime = this.simTime;
+          }
+        }
         if (this.simTime - this.lastPostEventTime < 0.08) return;
         this.lastPostEventTime = this.simTime;
         this.emit('post', x, y, clamp(speed / 580, 0.3, 1));
@@ -297,9 +302,32 @@ export class SoccerSimulation {
       accent,
       trail: [],
       superTimer: 0,
+      lastPostTime: -10,
       shotCreditTime: -10,
       shotCreditId: null
     };
+  }
+
+  private refreshGoalieRoles(): void {
+    for (const c of this.cars) c.role = 'striker';
+    (['A', 'B'] as TeamSide[]).forEach((side) => {
+      const teamCars = this.cars.filter((c) => c.team === side);
+      if (teamCars.length >= 2) {
+        const bots = teamCars.filter((c) => c.isBot);
+        if (bots.length > 0) {
+          bots[bots.length - 1].role = 'goalie';
+        }
+      }
+    });
+  }
+
+  setCarTeam(carId: string, nextTeam: TeamSide): boolean {
+    const car = this.cars.find((c) => c.id === carId);
+    if (!car || car.team === nextTeam) return false;
+    car.team = nextTeam;
+    this.refreshGoalieRoles();
+    this.resetKickoff(true);
+    return true;
   }
 
   private positionCarsForKickoff(): void {
@@ -494,6 +522,11 @@ export class SoccerSimulation {
       car.id,
       isDashHit ? 1 : 0
     );
+
+    if (isDashHit && kmh >= 96 && this.phase === 'playing') {
+      const label = Math.abs(ball.spin) >= 4.2 ? `${kmh} KM/H CURVE!` : `${kmh} KM/H ROCKET!`;
+      this.emit('supersonic', ball.x, ball.y, clamp(kmh / 130, 0.7, 1.2), car.team, car.id, kmh, label);
+    }
   }
 
   private handleGoal(ball: BallState, scoringTeam: TeamSide): void {
@@ -557,6 +590,16 @@ export class SoccerSimulation {
       car.stunTimer = GOAL_CELEBRATION_SEC;
     }
 
+    const scorerObj = scorerId ? this.cars.find((c) => c.id === scorerId) : null;
+    const isBarDown = this.simTime - ball.lastPostTime < 0.95;
+    let tag = 'SHOCKWAVE STRIKE';
+    if (this.isOvertime) tag = 'GOLDEN GOAL WINNER';
+    else if (ownGoal) tag = 'OWN GOAL DEFLECTION';
+    else if (scorerObj && scorerObj.stats.goals === 3) tag = 'HAT-TRICK HERO';
+    else if (isBarDown) tag = 'BAR-DOWN SCREAMER';
+    else if (kmh >= 105) tag = 'SUPERSONIC ROCKET';
+    else if (Math.abs(ball.spin) >= 4.0) tag = 'CURVED BENDER';
+
     // Slow-mo celebratory explosion banner (2.2s)
     this.phase = 'goal';
     this.goalBanner = {
@@ -566,6 +609,7 @@ export class SoccerSimulation {
       assisterName,
       ownGoal,
       speedKmh: kmh,
+      tag,
       x: ball.x,
       y: ball.y,
       timer: GOAL_CELEBRATION_SEC,
@@ -941,6 +985,7 @@ export class SoccerSimulation {
             an: this.goalBanner.assisterName,
             og: this.goalBanner.ownGoal ? 1 : 0,
             km: this.goalBanner.speedKmh,
+            tg: this.goalBanner.tag,
             x: Math.round(this.goalBanner.x),
             y: Math.round(this.goalBanner.y),
             tr: Number(this.goalBanner.timer.toFixed(2)),

@@ -453,6 +453,10 @@ export const App: React.FC = () => {
                 const next = await window.lanforge.lan.hostRemovePlayer(id);
                 if (next) setActiveRoom(next);
               }}
+              onHostSetPlayerTeam={async (id, team) => {
+                const next = await window.lanforge.lan.hostSetPlayerTeam(id, team);
+                if (next) setActiveRoom(next);
+              }}
               onHostSetStatus={async (st) => {
                 const next = await window.lanforge.lan.hostSetStatus(st);
                 if (next) setActiveRoom(next);

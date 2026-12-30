@@ -29,6 +29,7 @@ interface ActiveLobbyViewProps {
   }) => Promise<void>;
   onHostAddBot: () => Promise<void>;
   onHostRemovePlayer: (playerId: string) => Promise<void>;
+  onHostSetPlayerTeam: (playerId: string, team: 'A' | 'B' | 'FFA') => Promise<void>;
   onHostSetStatus: (status: 'lobby' | 'playing') => Promise<void>;
   onToggleReady: () => Promise<void>;
   onSetTeam: (team: 'A' | 'B' | 'FFA') => Promise<void>;
@@ -43,6 +44,7 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   onHostUpdateConfig,
   onHostAddBot,
   onHostRemovePlayer,
+  onHostSetPlayerTeam,
   onHostSetStatus,
   onToggleReady,
   onSetTeam,
@@ -285,7 +287,21 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                {room.isHost && room.players.length >= 2 && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    title="Split all players and bots evenly between Team A and Team B"
+                    onClick={async () => {
+                      for (let i = 0; i < room.players.length; i++) {
+                        await onHostSetPlayerTeam(room.players[i].id, i % 2 === 0 ? 'A' : 'B');
+                      }
+                    }}
+                  >
+                    Balance Teams
+                  </button>
+                )}
                 {room.isHost && room.players.length < room.maxPlayers && (
                   <button type="button" className="btn btn-ghost" onClick={onHostAddBot}>
                     <Bot size={15} />
@@ -306,47 +322,124 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
             </div>
 
             <div className="roster-grid">
-              {room.players.map((p) => (
-                <div key={p.id} className="player-slot">
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                    <span className="avatar-circle" style={{ background: p.avatarColor }}>
-                      {p.isBot ? <Bot size={15} /> : p.avatarBadge}
-                    </span>
-                    <div style={{ minWidth: 0 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem' }}>
-                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {p.name}
-                        </span>
-                        {p.isHost && <Crown size={13} color="#F59E0B" />}
-                        {p.id === room.selfPlayerId && (
-                          <span style={{ fontSize: '0.68rem', color: '#38BDF8', fontFamily: 'var(--font-mono)' }}>
-                            YOU
+              {room.players.map((p) => {
+                const isSoccer = game.id === '05-neon-bumper-soccer';
+                const canEditTeam = room.isHost || p.id === room.selfPlayerId;
+                const labelFor = (tm: 'A' | 'B' | 'FFA') => {
+                  if (tm === 'FFA') return isSoccer ? 'Auto' : 'FFA';
+                  if (tm === 'A') return isSoccer ? 'Cyan' : 'Team A';
+                  return isSoccer ? 'Violet' : 'Team B';
+                };
+                const accentFor = (tm: 'A' | 'B' | 'FFA') =>
+                  tm === 'A' ? '#22D3EE' : tm === 'B' ? '#A855F7' : '#94A3B8';
+
+                return (
+                  <div
+                    key={p.id}
+                    className="player-slot"
+                    style={{
+                      borderColor:
+                        p.team === 'A'
+                          ? 'rgba(34, 211, 238, 0.34)'
+                          : p.team === 'B'
+                            ? 'rgba(168, 85, 247, 0.34)'
+                            : undefined
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <span className="avatar-circle" style={{ background: p.avatarColor }}>
+                        {p.isBot ? <Bot size={15} /> : p.avatarBadge}
+                      </span>
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: '0.88rem' }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {p.name}
                           </span>
-                        )}
-                      </div>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.69rem', color: 'var(--ink-3)' }} className="tabular">
-                        {p.isBot ? 'AI BOT' : `${p.pingMs} ms • v${p.appVersion}`} • Team {p.team}
+                          {p.isHost && <Crown size={13} color="#F59E0B" />}
+                          {p.id === room.selfPlayerId && (
+                            <span style={{ fontSize: '0.68rem', color: '#38BDF8', fontFamily: 'var(--font-mono)' }}>
+                              YOU
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.69rem', color: 'var(--ink-3)' }} className="tabular">
+                          {p.isBot ? 'AI BOT' : `${p.pingMs} ms • v${p.appVersion}`}
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span className={`rail-badge ${p.ready ? 'is-live' : ''}`}>
-                      {p.ready ? 'READY' : 'WAIT'}
-                    </span>
-                    {room.isHost && !p.isHost && (
-                      <button
-                        type="button"
-                        className="win-btn"
-                        title={p.isBot ? 'Remove bot' : 'Remove player'}
-                        onClick={() => onHostRemovePlayer(p.id)}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                      <div
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 2,
+                          padding: 2,
+                          borderRadius: 8,
+                          background: 'rgba(6, 9, 17, 0.72)',
+                          border: '1px solid var(--border-subtle)'
+                        }}
+                        role="group"
+                        aria-label={`Team selection for ${p.name}`}
                       >
-                        <UserMinus size={14} />
-                      </button>
-                    )}
+                        {(['A', 'B', 'FFA'] as const).map((tm) => {
+                          const active = p.team === tm;
+                          const col = accentFor(tm);
+                          return (
+                            <button
+                              key={tm}
+                              type="button"
+                              disabled={!canEditTeam}
+                              onClick={() => {
+                                if (room.isHost) {
+                                  void onHostSetPlayerTeam(p.id, tm);
+                                } else if (p.id === room.selfPlayerId) {
+                                  void onSetTeam(tm);
+                                }
+                              }}
+                              style={{
+                                appearance: 'none',
+                                border: active ? `1px solid ${col}88` : '1px solid transparent',
+                                background: active ? `${col}26` : 'transparent',
+                                color: active ? col : 'var(--ink-3)',
+                                fontFamily: 'var(--font-mono)',
+                                fontSize: '0.64rem',
+                                fontWeight: 700,
+                                padding: '3px 6px',
+                                borderRadius: 6,
+                                cursor: canEditTeam ? 'pointer' : 'default',
+                                opacity: !canEditTeam && !active ? 0.35 : 1,
+                                transition: 'background-color 120ms, color 120ms'
+                              }}
+                              title={
+                                canEditTeam
+                                  ? `Assign ${p.name} to ${labelFor(tm)}`
+                                  : `${p.name} is on ${labelFor(p.team)}`
+                              }
+                            >
+                              {labelFor(tm)}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <span className={`rail-badge ${p.ready ? 'is-live' : ''}`}>
+                        {p.ready ? 'READY' : 'WAIT'}
+                      </span>
+                      {room.isHost && !p.isHost && (
+                        <button
+                          type="button"
+                          className="win-btn"
+                          title={p.isBot ? 'Remove bot' : 'Remove player'}
+                          onClick={() => onHostRemovePlayer(p.id)}
+                        >
+                          <UserMinus size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
 
               {Array.from({ length: emptySlots }).map((_, idx) => (
                 <div key={`empty-${idx}`} className="player-slot is-empty">
@@ -355,22 +448,25 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
               ))}
             </div>
 
-            {/* Team Switcher for Self */}
-            {me && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
-                <span className="field-label" style={{ marginRight: 6 }}>Your Team:</span>
-                {(['FFA', 'A', 'B'] as const).map((tm) => (
-                  <button
-                    key={tm}
-                    type="button"
-                    className={`chip-btn ${me.team === tm ? 'is-active' : ''}`}
-                    onClick={() => onSetTeam(tm)}
-                  >
-                    {tm === 'FFA' ? 'Free-for-All' : `Team ${tm}`}
-                  </button>
-                ))}
+            {/* Live Team Split Summary */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border-subtle)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontFamily: 'var(--font-mono)', fontSize: '0.72rem' }} className="tabular">
+                <span style={{ color: '#22D3EE', fontWeight: 700 }}>
+                  {game.id === '05-neon-bumper-soccer' ? 'CYAN' : 'TEAM A'}: {room.players.filter((p) => p.team === 'A').length}
+                </span>
+                <span style={{ color: 'var(--ink-3)' }}>•</span>
+                <span style={{ color: '#A855F7', fontWeight: 700 }}>
+                  {game.id === '05-neon-bumper-soccer' ? 'VIOLET' : 'TEAM B'}: {room.players.filter((p) => p.team === 'B').length}
+                </span>
+                <span style={{ color: 'var(--ink-3)' }}>•</span>
+                <span style={{ color: 'var(--ink-2)' }}>
+                  {game.id === '05-neon-bumper-soccer' ? 'AUTO' : 'FFA'}: {room.players.filter((p) => p.team === 'FFA').length}
+                </span>
               </div>
-            )}
+              <span className="muted" style={{ fontSize: '0.74rem' }}>
+                {room.isHost ? 'Click any player or bot team badge above to assign teams' : 'Click your team badge above to switch sides'}
+              </span>
+            </div>
           </section>
 
           {/* Host Configuration & Live Game Switcher */}

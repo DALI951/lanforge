@@ -49,6 +49,7 @@ export interface LanForgeApi {
     }) => Promise<ActiveRoomState | null>;
     hostAddBot: () => Promise<ActiveRoomState | null>;
     hostRemovePlayer: (playerId: string) => Promise<ActiveRoomState | null>;
+    hostSetPlayerTeam: (playerId: string, team: 'A' | 'B' | 'FFA') => Promise<ActiveRoomState | null>;
     hostSetStatus: (status: 'lobby' | 'playing') => Promise<ActiveRoomState | null>;
     toggleReady: () => Promise<void>;
     setTeam: (team: 'A' | 'B' | 'FFA') => Promise<void>;
@@ -96,6 +97,7 @@ const api: LanForgeApi = {
     hostUpdateConfig: (patch) => ipcRenderer.invoke('lan:host-update-config', patch),
     hostAddBot: () => ipcRenderer.invoke('lan:host-add-bot'),
     hostRemovePlayer: (playerId) => ipcRenderer.invoke('lan:host-remove-player', playerId),
+    hostSetPlayerTeam: (playerId, team) => ipcRenderer.invoke('lan:host-set-player-team', playerId, team),
     hostSetStatus: (status) => ipcRenderer.invoke('lan:host-set-status', status),
     toggleReady: () => ipcRenderer.invoke('lan:toggle-ready'),
     setTeam: (team) => ipcRenderer.invoke('lan:set-team', team),

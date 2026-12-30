@@ -430,17 +430,153 @@
 }
 
 .nbs-goal-banner {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  padding: 18px 42px;
-  border-radius: 20px;
-  background: rgba(5, 10, 20, 0.84);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 24px 64px rgba(0, 0, 0, 0.68);
-  animation: nbsBannerIn 0.34s cubic-bezier(0.22, 1, 0.36, 1);
+  padding: 20px 52px;
+  border-radius: 18px;
+  background: linear-gradient(155deg, rgba(6, 12, 24, 0.92) 0%, rgba(3, 7, 16, 0.9) 100%);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.2), 0 28px 72px rgba(0, 0, 0, 0.78);
+  animation: nbsBannerIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nbs-goal-banner::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(110deg, transparent 20%, rgba(255, 255, 255, 0.18) 50%, transparent 80%);
+  transform: translateX(-120%);
+  animation: nbsSheenSweep 1.15s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  pointer-events: none;
+}
+
+@keyframes nbsSheenSweep {
+  0% { transform: translateX(-120%); }
+  100% { transform: translateX(130%); }
+}
+
+/* Cinematic Widescreen Letterbox Bars (compositor-only scaleY) */
+.nbs-letterbox-top,
+.nbs-letterbox-bot {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 36px;
+  background: linear-gradient(180deg, rgba(2, 5, 12, 0.96), rgba(2, 5, 12, 0.84));
+  pointer-events: none;
+  z-index: 5;
+  transform: scaleY(0);
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nbs-letterbox-top {
+  top: 0;
+  transform-origin: top center;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nbs-letterbox-bot {
+  bottom: 0;
+  transform-origin: bottom center;
+  background: linear-gradient(0deg, rgba(2, 5, 12, 0.96), rgba(2, 5, 12, 0.84));
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nbs-stage-wrap.is-cinema .nbs-letterbox-top,
+.nbs-stage-wrap.is-cinema .nbs-letterbox-bot {
+  transform: scaleY(1);
+}
+
+/* Live In-Match Teams Drawer */
+.nbs-teams-popover {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 11;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  padding: 14px 15px;
+  border-radius: 15px;
+  background: rgba(8, 14, 26, 0.95);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 22px 48px rgba(0, 0, 0, 0.68);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.nbs-teams-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.nbs-teams-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 11px;
+  background: rgba(4, 9, 18, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.nbs-teams-col.is-cyan {
+  border-color: rgba(34, 211, 238, 0.28);
+}
+
+.nbs-teams-col.is-violet {
+  border-color: rgba(168, 85, 247, 0.28);
+}
+
+.nbs-teams-col-head {
+  font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nbs-team-member-btn {
+  appearance: none;
+  width: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.045);
+  color: #E2E8F0;
+  font-family: var(--font-body);
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 6px 8px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 120ms, border-color 120ms, transform 100ms;
+}
+
+.nbs-team-member-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.nbs-team-member-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.nbs-team-member-btn:disabled {
+  cursor: default;
+  opacity: 0.85;
 }
 
 .nbs-goal-banner.is-cyan {

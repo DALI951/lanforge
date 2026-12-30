@@ -104,6 +104,7 @@ export interface BallState {
   accent: string;
   trail: { x: number; y: number; speed: number }[];
   superTimer: number;
+  lastPostTime: number;
   shotCreditTime: number;
   shotCreditId: string | null;
 }
@@ -115,6 +116,7 @@ export interface GoalBannerState {
   assisterName: string | null;
   ownGoal: boolean;
   speedKmh: number;
+  tag: string;
   x: number;
   y: number;
   timer: number; // counts down from GOAL_CELEBRATION_SEC
@@ -126,6 +128,7 @@ export interface MatchEvent {
   kind:
     | 'kick'
     | 'dash'
+    | 'supersonic'
     | 'post'
     | 'wall'
     | 'bump'
@@ -229,6 +232,7 @@ export interface HostSnapshotPacket {
     an: string | null;
     og: 0 | 1;
     km: number;
+    tg: string;
     x: number;
     y: number;
     tr: number;
