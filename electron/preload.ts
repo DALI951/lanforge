@@ -61,6 +61,7 @@ export interface LanForgeApi {
   };
   updates: {
     getDiagnostics: () => Promise<RuntimeDiagnostics>;
+    checkGitHub: () => Promise<UpdateCheckResult>;
     checkPeer: (peerIp: string, peerPort: number, peerName: string) => Promise<UpdateCheckResult>;
     applyUpdate: (target: UpdateCheckResult) => Promise<{ ok: boolean; error?: string; cancelled?: boolean }>;
     cancelUpdate: () => Promise<boolean>;
@@ -122,6 +123,7 @@ const api: LanForgeApi = {
   },
   updates: {
     getDiagnostics: () => ipcRenderer.invoke('updates:diagnostics'),
+    checkGitHub: () => ipcRenderer.invoke('updates:check-github'),
     checkPeer: (peerIp, peerPort, peerName) =>
       ipcRenderer.invoke('updates:check-peer', peerIp, peerPort, peerName),
     applyUpdate: (target) => ipcRenderer.invoke('updates:apply', target),

@@ -12,13 +12,14 @@ import {
   Wifi,
   Zap
 } from 'lucide-react';
-import type { GameDefinition, LanPeerInfo, RuntimeDiagnostics } from '@shared/types';
+import type { GameDefinition, LanPeerInfo, RuntimeDiagnostics, UpdateCheckResult } from '@shared/types';
 import { GameArtCanvas } from '@/components/GameArtCanvas';
 
 interface LanBrowserViewProps {
   peers: LanPeerInfo[];
   games: GameDefinition[];
   diagnostics: RuntimeDiagnostics | null;
+  githubUpdate: UpdateCheckResult | null;
   reducedMotion: boolean;
   isBusyUpdating: boolean;
   onRefresh: () => void;
@@ -26,6 +27,7 @@ interface LanBrowserViewProps {
   onOpenActiveLobby: () => void;
   onJoinRoom: (ip: string, port: number) => Promise<void>;
   onUpdateFromPeer: (peer: LanPeerInfo) => void;
+  onApplyGitHubUpdate: (target: UpdateCheckResult) => void;
   onNavigateVault: () => void;
 }
 
@@ -33,6 +35,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   peers,
   games,
   diagnostics,
+  githubUpdate,
   reducedMotion,
   isBusyUpdating,
   onRefresh,
@@ -40,6 +43,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   onOpenActiveLobby,
   onJoinRoom,
   onUpdateFromPeer,
+  onApplyGitHubUpdate,
   onNavigateVault
 }) => {
   const [manualHost, setManualHost] = useState('');
@@ -148,6 +152,51 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
         >
           {joinError}
         </div>
+      )}
+
+      {/* Owner Edition ONLY: New GitHub Release Detected Banner */}
+      {diagnostics?.isOwnerEdition && githubUpdate?.updateAvailable && (
+        <section
+          className="peer-update-banner"
+          style={{
+            background: 'linear-gradient(135deg, rgba(56, 189, 248, 0.16), rgba(34, 211, 238, 0.08))',
+            borderColor: 'rgba(56, 189, 248, 0.48)'
+          }}
+          aria-label="New LANForge release ready for Owner"
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <div
+              style={{
+                width: 38,
+                height: 38,
+                borderRadius: 11,
+                background: 'rgba(56, 189, 248, 0.2)',
+                display: 'grid',
+                placeItems: 'center'
+              }}
+            >
+              <Zap size={19} color="#38BDF8" />
+            </div>
+            <div>
+              <div style={{ fontWeight: 800, fontSize: '0.94rem', color: '#E0F2FE' }}>
+                New Version v{githubUpdate.latestVersion} Available (Owner Edition)
+              </div>
+              <div style={{ fontSize: '0.8rem', color: '#BAE6FD' }}>
+                Update your PC now in seconds — everyone else on your Wi-Fi will update automatically from you.
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={isBusyUpdating}
+            onClick={() => onApplyGitHubUpdate(githubUpdate)}
+          >
+            <Download size={15} />
+            Update to v{githubUpdate.latestVersion}
+          </button>
+        </section>
       )}
 
       {/* Shown if a newer version is on Wi-Fi and waiting for manual retry or paused auto-sync */}

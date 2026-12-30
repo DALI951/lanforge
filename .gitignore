@@ -3,6 +3,7 @@ dist/
 dist-electron/
 release/
 .git-release-lock/
+owner.json
 *.log
 .DS_Store
 Thumbs.db

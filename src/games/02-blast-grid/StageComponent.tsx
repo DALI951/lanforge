@@ -1,13 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bot,
-  Crown,
   Flame,
+  HelpCircle,
   LogOut,
+  Maximize2,
+  Minimize2,
   RotateCcw,
   Shield,
   Skull,
-  Square,
   Timer,
   Trophy,
   Volume2,
@@ -21,16 +23,20 @@ import { BlastGridRenderer } from './renderer';
 import { BlastGridSimulation } from './simulation';
 import {
   BOT_ROSTER,
+  CURSE_LABELS,
+  GHOST_COOLDOWN_SEC,
+  POWERUP_INFO,
+  ROUND_OVER_SEC,
   SIM_DT,
   SNAPSHOT_INTERVAL,
   type BlastGridPacket,
   type BlastGridSettings,
   type BombEntity,
+  type CurseType,
   type FlameTile,
   type GameMode,
   type HostEventPacket,
   type HostFullPacket,
-  type HostSnapPacket,
   type KillFeedEntry,
   type MatchPhase,
   type NetBombTuple,
@@ -38,6 +44,7 @@ import {
   type PlayerConfig,
   type PlayerEntity,
   type PowerUpRate,
+  type PowerUpType,
   type RenderState,
   type RoundResult,
   type SimEvent
@@ -80,11 +87,22 @@ interface HudSnapshot {
     hasKick: boolean;
     hasRemote: boolean;
     hasShield: boolean;
-    curse: string;
+    curse: CurseType;
+    curseTimer: number;
   }[];
   killFeed: KillFeedEntry[];
   roundResult: RoundResult | null;
 }
+
+const POWERUP_GUIDE: { type: PowerUpType; desc: string }[] = [
+  { type: 'bomb', desc: '+1 simultaneous bomb' },
+  { type: 'fire', desc: '+1 flame blast range' },
+  { type: 'speed', desc: 'Faster movement speed' },
+  { type: 'kick', desc: 'Walk into bombs to kick' },
+  { type: 'remote', desc: 'Press E / Shift to detonate' },
+  { type: 'shield', desc: 'Blocks 1 fatal blast' },
+  { type: 'skull', desc: 'Curse! Touch rival to pass' }
+];
 
 function parseSettings(modeRaw: string, raw: Record<string, string | number | boolean>): BlastGridSettings {
   const validModes: GameMode[] = [
@@ -119,7 +137,6 @@ function buildPlayerConfigs(
     isHost: p.isHost
   }));
 
-  // Auto-fill bots when launching solo (1 human, 0 bots) so gameplay is immediately exciting!
   const humanCount = base.filter((p) => !p.isBot).length;
   const existingBots = base.filter((p) => p.isBot).length;
   if (humanCount === 1 && (existingBots === 0 || botCountOverride > 0)) {
@@ -269,7 +286,8 @@ function stateToHud(s: RenderState): HudSnapshot {
       hasKick: p.hasKick,
       hasRemote: p.hasRemote,
       hasShield: p.hasShield,
-      curse: p.curse
+      curse: p.curse,
+      curseTimer: p.curseTimer
     })),
     killFeed: [...s.killFeed],
     roundResult: s.roundResult
@@ -288,8 +306,12 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   onExitToLobby,
   onLeaveRoom
 }) => {
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
   const audioRef = useRef<BlastAudio | null>(null);
   const rendererRef = useRef<BlastGridRenderer | null>(null);
   const simRef = useRef<BlastGridSimulation | null>(null);
@@ -307,12 +329,17 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   const actionLockRef = useRef(false);
 
   const [muted, setMuted] = useState(false);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [soloBotCount, setSoloBotCount] = useState(3);
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [connectedWait, setConnectedWait] = useState(!room.isHost);
 
   const isSoloRoom = useMemo(
-    () => room.isHost && room.players.filter((p) => !p.isBot).length === 1 && room.players.filter((p) => p.isBot).length === 0,
+    () =>
+      room.isHost &&
+      room.players.filter((p) => !p.isBot).length === 1 &&
+      room.players.filter((p) => p.isBot).length === 0,
     [room.isHost, room.players]
   );
 
@@ -355,7 +382,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     return { dx, dy };
   }, []);
 
-  // Safe LAN packet sender
   const sendPacket = useCallback((payload: BlastGridPacket) => {
     try {
       window.lanforge?.lan?.sendGamePacket(payload);
@@ -364,34 +390,49 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     }
   }, []);
 
-  // Host rematch / bot count change
+  const toggleFullscreen = useCallback(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    if (!document.fullscreenElement) {
+      el.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => {
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
   const triggerRematch = useCallback(
     (overrideBots?: number) => {
-      if (!room.isHost || !simRef.current) return;
+      const latestRoom = roomRef.current;
+      if (!latestRoom.isHost || !simRef.current) return;
       const bots = overrideBots ?? soloBotCount;
-      const settings = parseSettings(room.mode, room.settings);
+      const settings = parseSettings(latestRoom.mode, latestRoom.settings);
       settings.botCountOverride = isSoloRoom ? bots : 0;
-      const configs = buildPlayerConfigs(room.players, isSoloRoom ? bots : 0);
+      const configs = buildPlayerConfigs(latestRoom.players, isSoloRoom ? bots : 0);
       simRef.current.resetMatch(configs, settings);
       rendererRef.current?.resetArenaEffects();
       sendPacket(simRef.current.buildFullPacket());
       simRef.current.markFullBroadcastSent();
       setHud(stateToHud(simRef.current.getRenderState()));
     },
-    [room.isHost, room.mode, room.settings, room.players, soloBotCount, isSoloRoom, sendPacket]
+    [soloBotCount, isSoloRoom, sendPacket]
   );
 
   const handleSetSoloBots = useCallback(
     (count: number) => {
       setSoloBotCount(count);
-      if (room.isHost && isSoloRoom) {
+      if (roomRef.current.isHost && isSoloRoom) {
         triggerRematch(count);
       }
     },
-    [room.isHost, isSoloRoom, triggerRematch]
+    [isSoloRoom, triggerRematch]
   );
 
-  // Sync mute state
   useEffect(() => {
     audioRef.current?.setMuted(muted);
   }, [muted]);
@@ -428,7 +469,11 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         latchActionRef.current = true;
       } else if (e.code === 'KeyM' && !wasDown) {
         setMuted((prev) => !prev);
-      } else if (e.code === 'KeyR' && !wasDown && room.isHost && simRef.current?.phase === 'match_over') {
+      } else if (e.code === 'KeyF' && !wasDown) {
+        toggleFullscreen();
+      } else if (e.code === 'Escape' && showGuide) {
+        setShowGuide(false);
+      } else if (e.code === 'KeyR' && !wasDown && roomRef.current.isHost && simRef.current?.phase === 'match_over') {
         triggerRematch();
       }
     };
@@ -449,7 +494,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [room.isHost, triggerRematch]);
+  }, [triggerRematch, toggleFullscreen, showGuide]);
 
   // Main Engine Lifecycle (Host Sim OR Client Interpolator + Canvas Render Loop)
   useEffect(() => {
@@ -465,8 +510,8 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let canvasW = 800;
-    let canvasH = 540;
+    let canvasW = 900;
+    let canvasH = 560;
     const updateSize = () => {
       const rect = viewport.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -480,7 +525,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     const ro = new ResizeObserver(updateSize);
     ro.observe(viewport);
 
-    // Initialize Host Simulation
     if (room.isHost) {
       const settings = parseSettings(room.mode, room.settings);
       const configs = buildPlayerConfigs(room.players, isSoloRoom ? soloBotCount : 0);
@@ -498,7 +542,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       sendPacket({ t: 'bg:cmd', cmd: 'syncReq', id: room.selfPlayerId });
     }
 
-    // Subscribe to LAN packets
     const unsub = window.lanforge?.lan?.onGamePacket?.(({ fromId, payload }) => {
       if (!payload || typeof payload !== 'object') return;
       const pkt = payload as BlastGridPacket;
@@ -524,7 +567,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         return;
       }
 
-      // Client packet handling
       if (pkt.t === 'bg:full') {
         clientMetaRef.current = pkt.meta;
         const next: RenderState = {
@@ -608,7 +650,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       }
     });
 
-    // Retry sync request if client joins slightly before host stage finishes mounting
     const syncRetryTimer = !room.isHost
       ? window.setInterval(() => {
           if (!clientStateRef.current) {
@@ -631,7 +672,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       if (room.isHost && simRef.current) {
         const sim = simRef.current;
 
-        // Direct local host input (zero IPC latency!)
         const dir = readKeyboardDir();
         const drop = latchDropRef.current;
         const action = latchActionRef.current;
@@ -661,7 +701,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
           }
         }
 
-        // Broadcast full state on round change or 1.6s heartbeat; 25Hz snap deltas in between
         snapAccum += dt;
         fullAccum += dt;
         if (sim.needsFullBroadcast() || fullAccum >= 1.6) {
@@ -683,7 +722,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
           setHud(stateToHud(rState));
         }
       } else {
-        // Client input sending (~30Hz or immediate on discrete press / direction change)
         const dir = readKeyboardDir();
         const drop = latchDropRef.current;
         const action = latchActionRef.current;
@@ -708,7 +746,6 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
           });
         }
 
-        // Client snapshot interpolation (~45ms buffer delay for silk-smooth Wi-Fi rendering!)
         const buf = snapBufferRef.current;
         const latest = clientStateRef.current;
         if (latest && buf.length > 0) {
@@ -795,48 +832,113 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   const rankedPlayers = hud
     ? [...hud.players].sort((a, b) => b.wins - a.wins || b.kills - a.kills || (a.alive ? -1 : 1))
     : [];
+  const recentFeed = hud
+    ? hud.killFeed.filter((kf) => hud.elapsed - kf.at <= 6.5).slice(0, 3)
+    : [];
 
   return (
-    <div className="bg-shell">
-      {/* Top Studio HUD Bar */}
+    <div ref={rootRef} className={`bg-shell ${isFullscreen ? 'is-fullscreen' : ''}`}>
+      {/* Slim Broadcast Topbar */}
       <header className="bg-topbar">
         <div className="bg-brand-group">
           <div className="bg-logo-mark">
-            <Flame size={19} strokeWidth={2.4} />
+            <Flame size={17} strokeWidth={2.5} />
           </div>
-          <div>
-            <h1 className="bg-title">Blast Grid</h1>
-            <div className="bg-subtitle">
-              {hud?.mode ?? room.mode} • {hud ? `${hud.width}×${hud.height}` : '13×11'}
+          <div className="bg-title-wrap">
+            <h1 className="bg-title">BLAST GRID</h1>
+            <div className="bg-subtitle">{hud?.mode ?? room.mode}</div>
+          </div>
+        </div>
+
+        {/* Center Live Horizontal Scoreboard Strip OR Team Scorebug */}
+        <div className="bg-scorestrip">
+          {hud?.mode === 'Team Blast' ? (
+            <div className="bg-team-bug">
+              <div className="bg-team-side is-a">
+                <span>TEAM A</span>
+                <span className="bg-team-score">{hud.teamWins.A}</span>
+              </div>
+              <span className="bg-team-sep">FT{hud.roundsToWin}</span>
+              <div className="bg-team-side is-b">
+                <span className="bg-team-score">{hud.teamWins.B}</span>
+                <span>TEAM B</span>
+              </div>
             </div>
-          </div>
-        </div>
-
-        <div className="bg-center-hud">
-          <span className="bg-metric-pill">
-            <Trophy size={13} color="#FDE047" />
-            R{hud?.round ?? 1} • FT{hud?.roundsToWin ?? 3}
-          </span>
-          {hud?.mode === 'Team Blast' && (
-            <span className="bg-metric-pill">
-              <span style={{ color: '#38BDF8' }}>A {hud.teamWins.A}</span>
-              <span style={{ opacity: 0.45 }}>:</span>
-              <span style={{ color: '#FB7185' }}>{hud.teamWins.B} B</span>
-            </span>
+          ) : (
+            (hud?.players ?? []).map((p) => {
+              const isSelf = p.id === room.selfPlayerId;
+              return (
+                <div
+                  key={p.id}
+                  className={`bg-score-chip ${isSelf ? 'is-self' : ''} ${
+                    !p.alive ? (p.ghost ? 'is-ghost' : 'is-dead') : ''
+                  }`}
+                  title={`${p.name} — ${p.wins} wins, ${p.kills} KOs`}
+                >
+                  <span
+                    className="bg-dot"
+                    style={{
+                      background: p.color,
+                      boxShadow: p.alive ? `0 0 8px ${p.color}` : 'none'
+                    }}
+                  />
+                  <span>{isSelf ? 'YOU' : p.name.slice(0, 8)}</span>
+                  {!p.alive && p.ghost && <Skull size={11} color="#E879F9" />}
+                  <span className="bg-pips">
+                    {(hud?.roundsToWin ?? 3) <= 5 ? (
+                      Array.from({ length: hud?.roundsToWin ?? 3 }).map((_, idx) => (
+                        <span
+                          key={idx}
+                          className={`bg-pip ${idx < p.wins ? 'is-filled' : ''}`}
+                        />
+                      ))
+                    ) : (
+                      <span style={{ color: '#FDE047', fontFamily: 'var(--font-mono)' }}>
+                        {p.wins}★
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })
           )}
-          <span className={`bg-metric-pill ${hud?.suddenDeathStarted ? 'is-danger' : ''}`}>
-            <Timer size={13} />
-            {hud?.suddenDeathStarted
-              ? 'WALLS CLOSING'
-              : `SD ${formatClock(sdCountdown)}`}
-          </span>
-          <span className="bg-metric-pill">
-            <Skull size={13} color="#FB923C" />
-            {aliveCount}/{hud?.players.length ?? room.players.length} ALIVE
-          </span>
         </div>
 
+        {/* Utility Controls */}
         <div className="bg-actions">
+          <span className={`bg-timer-pill ${hud?.suddenDeathStarted ? 'is-danger' : ''}`}>
+            <Timer size={13} />
+            {hud?.suddenDeathStarted ? 'CLOSING' : formatClock(sdCountdown)}
+          </span>
+
+          {isSoloRoom && (
+            <select
+              className="bg-select"
+              value={soloBotCount}
+              aria-label="Solo AI Bot Count"
+              onChange={(e) => {
+                e.currentTarget.blur();
+                handleSetSoloBots(Number(e.target.value));
+              }}
+            >
+              <option value={3}>3 AI (4P)</option>
+              <option value={5}>5 AI (6P)</option>
+              <option value={9}>9 AI (10P)</option>
+            </select>
+          )}
+
+          <button
+            type="button"
+            className={`bg-icon-btn ${showGuide ? 'is-active' : ''}`}
+            title="Power-Ups & Controls Guide"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setShowGuide((v) => !v);
+            }}
+          >
+            <HelpCircle size={14} />
+          </button>
+
           <button
             type="button"
             className="bg-icon-btn"
@@ -846,19 +948,32 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
               setMuted((m) => !m);
             }}
           >
-            {muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
+            {muted ? <VolumeX size={14} /> : <Volume2 size={14} />}
+          </button>
+
+          <button
+            type="button"
+            className="bg-icon-btn"
+            title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              toggleFullscreen();
+            }}
+          >
+            {isFullscreen ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
           </button>
 
           {room.isHost && (
             <button
               type="button"
               className="bg-icon-btn is-warm"
+              title="Restart match (R)"
               onClick={(e) => {
                 e.currentTarget.blur();
                 triggerRematch();
               }}
             >
-              <RotateCcw size={14} />
+              <RotateCcw size={13} />
               Rematch
             </button>
           )}
@@ -869,7 +984,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
               className="bg-icon-btn"
               onClick={handleSafeExit(onExitToLobby)}
             >
-              <Square size={13} />
+              <ArrowLeft size={13} />
               Lobby
             </button>
           )}
@@ -879,278 +994,344 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             className="bg-icon-btn is-danger"
             onClick={handleSafeExit(onLeaveRoom)}
           >
-            <LogOut size={14} />
+            <LogOut size={13} />
             Leave
           </button>
         </div>
       </header>
 
-      {/* Main Arena + Live Squad Sidebar */}
-      <div className="bg-main-grid">
-        <div className="bg-viewport" ref={viewportRef}>
-          <canvas ref={canvasRef} className="bg-canvas" />
+      {/* 100% Full-Width Arena Canvas */}
+      <div className="bg-viewport" ref={viewportRef}>
+        <canvas ref={canvasRef} className="bg-canvas" />
 
-          {connectedWait && (
-            <div className="bg-overlay-card">
-              <div className="bg-podium">
-                <div className="bg-countdown-sub">SYNCING WITH HOST ARENA...</div>
-                <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.86rem' }}>
-                  Waiting for the first snapshot from {room.hostIp}:{room.wsPort}.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* 3-2-1 Countdown Overlay */}
-          {hud?.phase === 'countdown' && !connectedWait && (
-            <div className="bg-center-banner">
-              <div className="bg-countdown-sub">ROUND {hud.round}</div>
-              <div key={Math.ceil(hud.phaseTimer)} className="bg-countdown-num">
-                {Math.max(1, Math.ceil(hud.phaseTimer))}
-              </div>
-            </div>
-          )}
-
-          {/* Ghost Revenge Helper Pill */}
-          {hud?.phase === 'playing' && me && !me.alive && me.ghost && (
-            <div className="bg-ghost-chip">
-              <Skull size={14} color="#E879F9" />
-              GHOST CART ACTIVE — WASD patrol • SPACE lob bomb
-              {me.ghostCooldown > 0 ? ` (${me.ghostCooldown.toFixed(1)}s)` : ' [READY!]'}
-            </div>
-          )}
-
-          {/* Round Over / Match Podium Overlay */}
-          {(hud?.phase === 'round_over' || hud?.phase === 'match_over') && hud.roundResult && (
-            <div className="bg-overlay-card">
-              <div className="bg-podium">
-                <div className="bg-countdown-sub">
-                  {hud.phase === 'match_over' ? 'CHAMPIONSHIP PODIUM' : `ROUND ${hud.roundResult.roundNumber} COMPLETE`}
-                </div>
-                <h2
-                  style={{
-                    margin: 0,
-                    fontFamily: 'var(--font-display, Outfit, system-ui)',
-                    fontSize: '2rem',
-                    fontWeight: 900,
-                    color: hud.roundResult.winnerColor
-                  }}
-                >
-                  {hud.roundResult.isDraw ? 'MUTUAL ANNIHILATION!' : `${hud.roundResult.winnerName} WINS!`}
-                </h2>
-
-                <div className="bg-podium-list">
-                  {rankedPlayers.map((p, idx) => (
-                    <div
-                      key={p.id}
-                      className={`bg-podium-row ${idx === 0 && !hud.roundResult?.isDraw ? 'is-winner' : ''}`}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.74rem', color: '#94a3b8', width: 20 }}>
-                          #{idx + 1}
-                        </span>
-                        <span className="bg-swatch" style={{ background: p.color }} />
-                        <strong style={{ color: '#f8fafc' }}>{p.name}</strong>
-                        {p.isBot && <Bot size={12} color="#94a3b8" />}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontFamily: 'var(--font-mono)', fontSize: '0.74rem' }}>
-                        <span style={{ color: '#fdba74' }}>{p.kills} KO</span>
-                        <span className="bg-crown-count">
-                          {p.wins}/{hud.roundsToWin} ★
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-
-                {hud.phase === 'match_over' ? (
-                  <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {room.isHost && (
-                      <button
-                        type="button"
-                        className="bg-icon-btn is-warm"
-                        style={{ height: 40, padding: '0 18px' }}
-                        onClick={(e) => {
-                          e.currentTarget.blur();
-                          triggerRematch();
-                        }}
-                      >
-                        <RotateCcw size={15} />
-                        Host Rematch (R)
-                      </button>
-                    )}
-                    {room.isHost && (
-                      <button
-                        type="button"
-                        className="bg-icon-btn"
-                        style={{ height: 40, padding: '0 16px' }}
-                        onClick={handleSafeExit(onExitToLobby)}
-                      >
-                        Back to Lobby
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.76rem', color: '#cbd5e1' }}>
-                    Next round in {Math.max(1, Math.ceil(hud.phaseTimer))}s...
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Right Telemetry Rail */}
-        <aside className="bg-side">
-          {/* Your Loadout Card */}
-          <section className="bg-panel">
-            <div className="bg-panel-head">
-              <span>Your Loadout</span>
-              <span style={{ color: me?.alive ? '#6ee7b7' : me?.ghost ? '#e879f9' : '#fda4af' }}>
-                {me?.alive ? 'ALIVE' : me?.ghost ? 'GHOST' : 'OUT'}
-              </span>
-            </div>
-            <div className="bg-stat-strip">
-              <div className="bg-stat-cell">
-                <span className="bg-stat-val" style={{ color: '#38bdf8' }}>
-                  {me?.bombsMax ?? 1}
-                </span>
-                <span className="bg-stat-lbl">BOMBS</span>
-              </div>
-              <div className="bg-stat-cell">
-                <span className="bg-stat-val" style={{ color: '#fb923c' }}>
-                  {me?.fireRange ?? 2}
-                </span>
-                <span className="bg-stat-lbl">FIRE</span>
-              </div>
-              <div className="bg-stat-cell">
-                <span className="bg-stat-val" style={{ color: '#facc15' }}>
-                  {(me?.speedLevel ?? 0) + 1}
-                </span>
-                <span className="bg-stat-lbl">SPD</span>
-              </div>
-            </div>
-            <div className="bg-perk-row">
-              <span className={`bg-perk-pill ${me?.hasKick ? 'is-on' : ''}`}>
-                <Zap size={10} style={{ verticalAlign: -1, marginRight: 3 }} />
-                KICK
-              </span>
-              <span className={`bg-perk-pill ${me?.hasRemote ? 'is-on' : ''}`}>REMOTE [E]</span>
-              <span className={`bg-perk-pill ${me?.hasShield ? 'is-on' : ''}`}>
-                <Shield size={10} style={{ verticalAlign: -1, marginRight: 3 }} />
-                SHIELD
-              </span>
-            </div>
-          </section>
-
-          {/* Live Squad Scoreboard */}
-          <section className="bg-panel" style={{ flex: 1, minHeight: 0 }}>
-            <div className="bg-panel-head">
-              <span>Squad Standings</span>
-              <span>FIRST TO {hud?.roundsToWin ?? 3}</span>
-            </div>
-            <div className="bg-roster">
-              {rankedPlayers.map((p) => (
-                <div
-                  key={p.id}
-                  className={`bg-player-row ${!p.alive ? 'is-dead' : ''} ${p.id === room.selfPlayerId ? 'is-self' : ''}`}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                    <span className="bg-swatch" style={{ background: p.color }} />
-                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 700 }}>
-                      {p.name}
-                    </span>
-                    {p.isBot && <Bot size={11} color="#94a3b8" />}
-                    {!p.alive && <Skull size={11} color={p.ghost ? '#e879f9' : '#f43f5e'} />}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexShrink: 0 }}>
-                    <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.67rem', color: '#94a3b8' }}>
-                      {p.kills}K
-                    </span>
-                    <span className="bg-crown-count">
-                      <Crown size={10} style={{ verticalAlign: -1, marginRight: 2 }} />
-                      {p.wins}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </section>
-
-          {/* Kill Feed */}
-          <section className="bg-panel">
-            <div className="bg-panel-head">
-              <span>Blast Feed</span>
-              <span>LIVE</span>
-            </div>
-            <div className="bg-feed">
-              {hud && hud.killFeed.length > 0 ? (
-                hud.killFeed.slice(0, 4).map((kf) => (
-                  <div key={kf.id} className="bg-feed-line">
-                    <strong style={{ color: kf.killerColor }}>{kf.killerName}</strong>{' '}
-                    <span style={{ color: '#64748b' }}>
-                      {kf.cause === 'ghost'
-                        ? 'haunted'
-                        : kf.cause === 'iron'
-                          ? 'crushed'
-                          : kf.cause === 'self'
-                            ? 'self-KO'
-                            : kf.cause === 'chain'
-                              ? 'chained'
-                              : 'blasted'}
-                    </span>{' '}
-                    <strong style={{ color: kf.victimColor }}>{kf.victimName}</strong>
-                  </div>
-                ))
-              ) : (
-                <div className="bg-feed-line" style={{ color: '#64748b' }}>
-                  Crack crates. Trap rivals.
-                </div>
-              )}
-            </div>
-          </section>
-        </aside>
-      </div>
-
-      {/* Controls Hint Footer Bar */}
-      <footer className="bg-controls-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
-          <span className="bg-kbd-chip">
-            <kbd className="bg-kbd">WASD</kbd> / <kbd className="bg-kbd">Arrows</kbd> Move (Corner-Assist)
-          </span>
-          <span className="bg-kbd-chip">
-            <kbd className="bg-kbd">Space</kbd> Drop Bomb / Ghost Lob
-          </span>
-          <span className="bg-kbd-chip">
-            <kbd className="bg-kbd">E</kbd> / <kbd className="bg-kbd">Shift</kbd> Remote Detonate / Throw Bomb
-          </span>
-          <span className="bg-kbd-chip">
-            <kbd className="bg-kbd">M</kbd> Mute
-          </span>
-        </div>
-
-        {isSoloRoom && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.67rem', color: '#94a3b8' }}>
-              SOLO AI BOTS:
+        {/* Whisper-Quiet Top-Left Arena Telemetry Chip */}
+        {hud && (
+          <div className="bg-arena-tag">
+            <span className="bg-arena-chip">
+              R{hud.round} · FT{hud.roundsToWin}
             </span>
-            <div className="bg-bot-pills">
-              {[3, 5, 9].map((cnt) => (
-                <button
-                  key={cnt}
-                  type="button"
-                  className={`bg-bot-btn ${soloBotCount === cnt ? 'is-active' : ''}`}
-                  onClick={(e) => {
-                    e.currentTarget.blur();
-                    handleSetSoloBots(cnt);
-                  }}
-                >
-                  {cnt} ({cnt + 1}P)
-                </button>
-              ))}
+            <span className="bg-arena-chip">
+              {aliveCount}/{hud.players.length} ALIVE
+            </span>
+            <span className="bg-arena-chip" style={{ color: '#94A3B8' }}>
+              {hud.width}×{hud.height}
+            </span>
+          </div>
+        )}
+
+        {/* Auto-Fading Floating Kill Feed (Top-Right inside canvas) */}
+        {!showGuide && recentFeed.length > 0 && (
+          <div className="bg-killfeed" aria-live="polite">
+            {recentFeed.map((kf) => (
+              <div key={kf.id} className="bg-feed-pill">
+                <strong style={{ color: kf.killerColor }}>{kf.killerName}</strong>
+                <span style={{ color: '#64748b' }}>
+                  {kf.cause === 'ghost'
+                    ? 'HAUNTED'
+                    : kf.cause === 'iron'
+                      ? 'CRUSHED'
+                      : kf.cause === 'self'
+                        ? 'SELF-KO'
+                        : kf.cause === 'chain'
+                          ? 'CHAINED'
+                          : 'BLASTED'}
+                </span>
+                <strong style={{ color: kf.victimColor }}>{kf.victimName}</strong>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Optional Power-Up & Controls Quick-Guide Popover */}
+        {showGuide && (
+          <div className="bg-guide-popover">
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 2 }}>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', fontWeight: 800, color: '#FDBA74', letterSpacing: '0.1em' }}>
+                POWER-UP GUIDE
+              </span>
+              <button
+                type="button"
+                className="bg-icon-btn"
+                style={{ height: 24, padding: '0 7px', fontSize: '0.68rem' }}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setShowGuide(false);
+                }}
+              >
+                Close
+              </button>
+            </div>
+            {POWERUP_GUIDE.map((item) => {
+              const info = POWERUP_INFO[item.type];
+              return (
+                <div key={item.type} className="bg-guide-row">
+                  <span
+                    className="bg-guide-badge"
+                    style={{ background: info.bg, color: info.color, border: `1px solid ${info.color}66` }}
+                  >
+                    {info.label}
+                  </span>
+                  <span style={{ flex: 1, textAlign: 'right' }}>{item.desc}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Waiting for Host Sync (Clients on frame 1) */}
+        {connectedWait && (
+          <div className="bg-overlay-card">
+            <div className="bg-podium" style={{ alignItems: 'center', textAlign: 'center', maxWidth: 380 }}>
+              <div className="bg-countdown-sub">SYNCING WITH HOST ARENA...</div>
+              <p style={{ margin: 0, color: '#cbd5e1', fontSize: '0.84rem' }}>
+                Connecting to {room.hostIp}:{room.wsPort}
+              </p>
             </div>
           </div>
         )}
+
+        {/* 3-2-1 Countdown Overlay */}
+        {hud?.phase === 'countdown' && !connectedWait && (
+          <div className="bg-center-banner">
+            <div className="bg-countdown-sub">
+              ROUND {hud.round} · {hud.mode.toUpperCase()}
+            </div>
+            <div key={Math.ceil(hud.phaseTimer)} className="bg-countdown-num">
+              {Math.max(1, Math.ceil(hud.phaseTimer))}
+            </div>
+          </div>
+        )}
+
+        {/* Ghost Revenge Cart Live Bar */}
+        {hud?.phase === 'playing' && me && !me.alive && me.ghost && (
+          <div className="bg-ghost-chip">
+            <Skull size={14} color="#E879F9" />
+            <span>GHOST CART — WASD Patrol · SPACE Lob</span>
+            <div className="bg-ghost-bar">
+              <div
+                className="bg-ghost-fill"
+                style={{
+                  transform: `scaleX(${Math.max(0, Math.min(1, 1 - me.ghostCooldown / GHOST_COOLDOWN_SEC))})`
+                }}
+              />
+            </div>
+            <span style={{ color: me.ghostCooldown <= 0 ? '#6EE7B7' : '#E9D5FF' }}>
+              {me.ghostCooldown <= 0 ? 'READY' : `${me.ghostCooldown.toFixed(1)}s`}
+            </span>
+          </div>
+        )}
+
+        {/* Compact Non-Blocking Round Complete Banner */}
+        {hud?.phase === 'round_over' && hud.roundResult && (
+          <div className="bg-round-banner">
+            <div className="bg-round-card">
+              <div className="bg-countdown-sub">ROUND {hud.roundResult.roundNumber} COMPLETE</div>
+              <h2
+                style={{
+                  margin: '2px 0 0',
+                  fontFamily: 'var(--font-display, Outfit, system-ui)',
+                  fontSize: '1.9rem',
+                  fontWeight: 900,
+                  color: hud.roundResult.winnerColor
+                }}
+              >
+                {hud.roundResult.isDraw ? 'MUTUAL ANNIHILATION!' : `${hud.roundResult.winnerName} WINS!`}
+              </h2>
+              <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: '#94a3b8' }}>
+                NEXT ROUND IN {Math.max(0, hud.phaseTimer).toFixed(1)}S
+              </div>
+              <div className="bg-reset-track">
+                <div
+                  className="bg-reset-fill"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, hud.phaseTimer / ROUND_OVER_SEC))})`,
+                    background: hud.roundResult.winnerColor
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Championship Trophy Podium Modal */}
+        {hud?.phase === 'match_over' && hud.roundResult && (
+          <div className="bg-overlay-card">
+            <div className="bg-podium">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <Trophy size={28} color="#FACC15" />
+                <div>
+                  <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.68rem', fontWeight: 800, letterSpacing: '0.16em', color: '#FACC15' }}>
+                    CHAMPIONSHIP PODIUM · {hud.round} ROUNDS
+                  </div>
+                  <h2
+                    style={{
+                      margin: '2px 0 0',
+                      fontFamily: 'var(--font-display, Outfit, system-ui)',
+                      fontSize: '1.75rem',
+                      fontWeight: 900,
+                      color: hud.roundResult.winnerColor
+                    }}
+                  >
+                    {hud.roundResult.isDraw ? 'DRAW!' : `${hud.roundResult.winnerName} TAKES THE CROWN`}
+                  </h2>
+                </div>
+              </div>
+
+              <div className="bg-podium-list">
+                <div className="bg-podium-row is-head">
+                  <span>#</span>
+                  <span>BOMBER</span>
+                  <span style={{ textAlign: 'right' }}>KOs</span>
+                  <span style={{ textAlign: 'right' }}>CRATES</span>
+                  <span style={{ textAlign: 'right' }}>WINS</span>
+                </div>
+                {rankedPlayers.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    className={`bg-podium-row ${idx === 0 && !hud.roundResult?.isDraw ? 'is-winner' : ''}`}
+                  >
+                    <span className="bg-stat-num" style={{ textAlign: 'left', color: idx === 0 ? '#FACC15' : '#94a3b8' }}>
+                      {idx + 1}
+                    </span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                      <span className="bg-dot" style={{ background: p.color }} />
+                      <strong style={{ color: '#f8fafc', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {p.name}
+                        {p.id === room.selfPlayerId ? ' (YOU)' : ''}
+                      </strong>
+                      {p.isBot && <Bot size={12} color="#94a3b8" />}
+                    </div>
+                    <span className="bg-stat-num" style={{ color: '#fdba74' }}>{p.kills}</span>
+                    <span className="bg-stat-num" style={{ color: '#94a3b8' }}>{p.cratesBroken}</span>
+                    <span className="bg-stat-num" style={{ color: '#fde047' }}>
+                      {p.wins}/{hud.roundsToWin} ★
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap' }}>
+                {room.isHost ? (
+                  <>
+                    <button
+                      type="button"
+                      className="bg-icon-btn"
+                      style={{ height: 36, padding: '0 14px' }}
+                      onClick={handleSafeExit(onExitToLobby)}
+                    >
+                      <ArrowLeft size={14} />
+                      Back to Lobby
+                    </button>
+                    <button
+                      type="button"
+                      className="bg-icon-btn is-warm"
+                      style={{ height: 36, padding: '0 16px' }}
+                      onClick={(e) => {
+                        e.currentTarget.blur();
+                        triggerRematch();
+                      }}
+                    >
+                      <RotateCcw size={14} />
+                      Play Again (R)
+                    </button>
+                  </>
+                ) : (
+                  <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.72rem', color: '#94a3b8', alignSelf: 'center', marginRight: 'auto' }}>
+                    WAITING FOR HOST TO REMATCH...
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Slim Bottom Pilot Loadout & Controls Deck */}
+      <footer className="bg-bottombar">
+        <div className="bg-loadout-deck">
+          <div className="bg-gauge">
+            <span>BOMBS</span>
+            <strong style={{ color: '#38BDF8' }}>{me?.bombsMax ?? 1}</strong>
+            <span className="bg-mini-pips">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span
+                  key={i}
+                  className="bg-mini-pip"
+                  style={{
+                    background: i < (me?.bombsMax ?? 1) ? '#38BDF8' : undefined
+                  }}
+                />
+              ))}
+            </span>
+          </div>
+
+          <div className="bg-gauge">
+            <span>FIRE</span>
+            <strong style={{ color: '#FB923C' }}>{me?.fireRange ?? 2}</strong>
+            <span className="bg-mini-pips">
+              {[0, 1, 2, 3, 4].map((i) => (
+                <span
+                  key={i}
+                  className="bg-mini-pip"
+                  style={{
+                    background: i < Math.min(5, (me?.fireRange ?? 2) - 1) ? '#FB923C' : undefined
+                  }}
+                />
+              ))}
+            </span>
+          </div>
+
+          <div className="bg-gauge">
+            <span>SPD</span>
+            <strong style={{ color: '#FACC15' }}>{(me?.speedLevel ?? 0) + 1}</strong>
+            <span className="bg-mini-pips">
+              {[0, 1, 2, 3].map((i) => (
+                <span
+                  key={i}
+                  className="bg-mini-pip"
+                  style={{
+                    background: i < (me?.speedLevel ?? 0) ? '#FACC15' : undefined
+                  }}
+                />
+              ))}
+            </span>
+          </div>
+
+          <div className="bg-perk-strip">
+            <span className={`bg-perk-pill ${me?.hasKick ? 'is-kick' : ''}`}>
+              <Zap size={10} />
+              KICK
+            </span>
+            <span className={`bg-perk-pill ${me?.hasRemote ? 'is-remote' : ''}`}>
+              REMOTE [E]
+            </span>
+            <span className={`bg-perk-pill ${me?.hasShield ? 'is-shield' : ''}`}>
+              <Shield size={10} />
+              SHIELD
+            </span>
+            {me && me.curse !== 'none' && (
+              <span className="bg-perk-pill is-curse">
+                <Skull size={10} />
+                {CURSE_LABELS[me.curse]} {Math.ceil(me.curseTimer)}s
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="bg-hints">
+          <span>
+            <kbd className="bg-kbd">WASD / ↑↓←→</kbd>Move
+          </span>
+          <span>
+            <kbd className="bg-kbd">SPACE</kbd>Bomb
+          </span>
+          <span>
+            <kbd className="bg-kbd">E / SHIFT</kbd>Detonate / Throw
+          </span>
+          <span>
+            <kbd className="bg-kbd">F</kbd>Fullscreen
+          </span>
+        </div>
       </footer>
     </div>
   );

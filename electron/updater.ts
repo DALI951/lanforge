@@ -1,12 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
+import https from 'node:https';
 import { spawn } from 'node:child_process';
 import { app } from 'electron';
 import { isNewerVersion } from '../shared/semver';
 import type { DeltaManifest, UpdateCheckResult, UpdateProgressEvent } from '../shared/types';
 import { applyHotDeltaPatch, computeManifestDiff, readJsonSafe } from './hotUpdater';
 import { getUpdateCacheDir } from './storage';
+
+const OWNER_UPSTREAM_OWNER = 'DALI951';
+const OWNER_UPSTREAM_REPO = 'lanforge';
 
 interface PeerInfoResponse {
   version: string;
@@ -17,30 +21,54 @@ interface PeerInfoResponse {
   standaloneExeSize?: number;
 }
 
+interface GitHubAsset {
+  name: string;
+  browser_download_url: string;
+  size: number;
+}
+
+interface GitHubRelease {
+  tag_name: string;
+  body?: string;
+  assets?: GitHubAsset[];
+}
+
 export interface UpdaterContext {
   activeRoot: string;
   liveDir: string;
   bundledNodeModules: string;
   appVersion: string;
   depsHash: string;
+  isOwnerEdition: boolean;
   emitProgress: (ev: UpdateProgressEvent) => void;
 }
 
-function fetchLocalJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+function fetchJsonUrl<T>(url: string, signal?: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = http.get(
+    const client = url.startsWith('https:') ? https : http;
+    const req = client.get(
       url,
       {
         headers: {
-          'User-Agent': 'LANForge-LAN-Sync/2.0',
-          Accept: 'application/json'
+          'User-Agent': 'LANForge-Updater/2.1',
+          Accept: 'application/vnd.github+json, application/json'
         },
         signal
       },
       (res) => {
+        if (
+          res.statusCode &&
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location
+        ) {
+          res.resume();
+          fetchJsonUrl<T>(res.headers.location, signal).then(resolve, reject);
+          return;
+        }
         if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
           res.resume();
-          reject(new Error(`Peer returned HTTP ${res.statusCode ?? 0}`));
+          reject(new Error(`Server returned HTTP ${res.statusCode ?? 0}`));
           return;
         }
         const chunks: Buffer[] = [];
@@ -54,14 +82,14 @@ function fetchLocalJson<T>(url: string, signal?: AbortSignal): Promise<T> {
         });
       }
     );
-    req.setTimeout(8000, () => {
-      req.destroy(new Error('Wi-Fi peer timed out'));
+    req.setTimeout(12000, () => {
+      req.destroy(new Error('Update check timed out'));
     });
     req.on('error', reject);
   });
 }
 
-function downloadLocalAtomic(options: {
+function downloadFileAtomic(options: {
   url: string;
   destFinalPath: string;
   signal: AbortSignal;
@@ -105,59 +133,74 @@ function downloadLocalAtomic(options: {
     }
     signal.addEventListener('abort', () => fail(new Error('CANCELLED')), { once: true });
 
-    const req = http.get(
-      url,
-      {
-        headers: { 'User-Agent': 'LANForge-LAN-Sync/2.0' },
-        signal
-      },
-      (res) => {
-        if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
-          res.resume();
-          fail(new Error(`Transfer failed (HTTP ${res.statusCode ?? 0})`));
-          return;
-        }
-
-        const total = Number.parseInt(String(res.headers['content-length'] ?? '0'), 10) || 0;
-        let transferred = 0;
-        const startedAt = Date.now();
-        let lastEmit = 0;
-
-        fileStream = fs.createWriteStream(partPath);
-        fileStream.on('error', fail);
-
-        res.on('data', (chunk: Buffer) => {
-          transferred += chunk.length;
-          const now = Date.now();
-          if (now - lastEmit >= 100 || (total > 0 && transferred >= total)) {
-            lastEmit = now;
-            const elapsedSec = Math.max(0.05, (now - startedAt) / 1000);
-            const speed = transferred / elapsedSec;
-            const eta = total > 0 && speed > 0 ? Math.max(0, (total - transferred) / speed) : 0;
-            onProgress(transferred, total, speed, eta);
+    const runRequest = (targetUrl: string) => {
+      const client = targetUrl.startsWith('https:') ? https : http;
+      const req = client.get(
+        targetUrl,
+        {
+          headers: { 'User-Agent': 'LANForge-Updater/2.1' },
+          signal
+        },
+        (res) => {
+          if (
+            res.statusCode &&
+            res.statusCode >= 300 &&
+            res.statusCode < 400 &&
+            res.headers.location
+          ) {
+            res.resume();
+            runRequest(res.headers.location);
+            return;
           }
-        });
+          if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+            res.resume();
+            fail(new Error(`Transfer failed (HTTP ${res.statusCode ?? 0})`));
+            return;
+          }
 
-        res.on('error', fail);
-        res.pipe(fileStream);
+          const total = Number.parseInt(String(res.headers['content-length'] ?? '0'), 10) || 0;
+          let transferred = 0;
+          const startedAt = Date.now();
+          let lastEmit = 0;
 
-        fileStream.on('finish', () => {
-          fileStream?.close(() => {
-            if (settled) return;
-            try {
-              fs.rmSync(destFinalPath, { force: true });
-              fs.renameSync(partPath, destFinalPath);
-              settled = true;
-              resolve(destFinalPath);
-            } catch (err) {
-              fail(err);
+          fileStream = fs.createWriteStream(partPath);
+          fileStream.on('error', fail);
+
+          res.on('data', (chunk: Buffer) => {
+            transferred += chunk.length;
+            const now = Date.now();
+            if (now - lastEmit >= 100 || (total > 0 && transferred >= total)) {
+              lastEmit = now;
+              const elapsedSec = Math.max(0.05, (now - startedAt) / 1000);
+              const speed = transferred / elapsedSec;
+              const eta = total > 0 && speed > 0 ? Math.max(0, (total - transferred) / speed) : 0;
+              onProgress(transferred, total, speed, eta);
             }
           });
-        });
-      }
-    );
 
-    req.on('error', fail);
+          res.on('error', fail);
+          res.pipe(fileStream);
+
+          fileStream.on('finish', () => {
+            fileStream?.close(() => {
+              if (settled) return;
+              try {
+                fs.rmSync(destFinalPath, { force: true });
+                fs.renameSync(partPath, destFinalPath);
+                settled = true;
+                resolve(destFinalPath);
+              } catch (err) {
+                fail(err);
+              }
+            });
+          });
+        }
+      );
+
+      req.on('error', fail);
+    };
+
+    runRequest(url);
   });
 }
 
@@ -175,6 +218,92 @@ export class LanPeerUpdater {
     if (!this.activeAbort) return false;
     this.activeAbort.abort();
     return true;
+  }
+
+  /**
+   * Owner Edition ONLY: Checks GitHub Releases so the Owner PC can pull new versions
+   * and immediately auto-share them to all friends on the same Wi-Fi.
+   * On the standard Friends edition, this never makes any external network request.
+   */
+  async checkGitHubUpdate(): Promise<UpdateCheckResult> {
+    const base: UpdateCheckResult = {
+      source: 'github',
+      sourceLabel: 'GitHub Releases',
+      currentVersion: this.ctx.appVersion,
+      latestVersion: this.ctx.appVersion,
+      updateAvailable: false,
+      updateMode: 'none',
+      localDepsHash: this.ctx.depsHash,
+      changedFilesCount: 0,
+      changedBytes: 0
+    };
+
+    if (!this.ctx.isOwnerEdition) {
+      return base;
+    }
+
+    try {
+      const release = await fetchJsonUrl<GitHubRelease>(
+        `https://api.github.com/repos/${OWNER_UPSTREAM_OWNER}/${OWNER_UPSTREAM_REPO}/releases/latest`
+      );
+      const latestVersion = String(release.tag_name || '').replace(/^v/i, '') || this.ctx.appVersion;
+      const assets = release.assets ?? [];
+      const manifestAsset = assets.find((a) => a.name === 'delta-manifest.json');
+      const patchAsset = assets.find((a) => a.name.endsWith('-hot-patch.zip'));
+      const ownerExeAsset =
+        assets.find((a) => a.name.toLowerCase().includes('owner') && a.name.toLowerCase().endsWith('.exe')) ??
+        assets.find((a) => a.name.toLowerCase().endsWith('.exe'));
+
+      if (!isNewerVersion(latestVersion, this.ctx.appVersion)) {
+        return {
+          ...base,
+          latestVersion,
+          releaseNotes: release.body ?? ''
+        };
+      }
+
+      let updateMode: 'hot-delta' | 'full-standalone' = 'full-standalone';
+      let remoteDepsHash: string | undefined;
+      let changedFilesCount = 1;
+      let changedBytes = ownerExeAsset?.size ?? 0;
+
+      if (manifestAsset && patchAsset) {
+        try {
+          const remoteManifest = await fetchJsonUrl<DeltaManifest>(manifestAsset.browser_download_url);
+          remoteDepsHash = remoteManifest.depsHash;
+          if (remoteManifest.depsHash === this.ctx.depsHash) {
+            const prevManifest = readJsonSafe<DeltaManifest>(
+              path.join(this.ctx.liveDir, 'delta-manifest.json')
+            );
+            const diff = computeManifestDiff(remoteManifest, this.ctx.activeRoot, prevManifest);
+            updateMode = 'hot-delta';
+            changedFilesCount = diff.changedFiles.length;
+            changedBytes = patchAsset.size || diff.changedBytes;
+          }
+        } catch {
+          updateMode = 'full-standalone';
+        }
+      }
+
+      return {
+        ...base,
+        latestVersion,
+        updateAvailable: true,
+        updateMode,
+        remoteDepsHash,
+        changedFilesCount,
+        changedBytes,
+        manifestUrl: manifestAsset?.browser_download_url,
+        patchDownloadUrl: patchAsset?.browser_download_url,
+        standaloneExeUrl: ownerExeAsset?.browser_download_url,
+        releaseNotes: release.body ?? ''
+      };
+    } catch (err) {
+      return {
+        ...base,
+        error: err instanceof Error ? err.message : String(err)
+      };
+    }
   }
 
   async checkPeerUpdate(peerIp: string, peerPort: number, peerName: string): Promise<UpdateCheckResult> {
@@ -201,8 +330,8 @@ export class LanPeerUpdater {
 
     try {
       const [info, remoteManifest] = await Promise.all([
-        fetchLocalJson<PeerInfoResponse>(infoUrl).catch(() => null),
-        fetchLocalJson<DeltaManifest>(manifestUrl)
+        fetchJsonUrl<PeerInfoResponse>(infoUrl).catch(() => null),
+        fetchJsonUrl<DeltaManifest>(manifestUrl)
       ]);
 
       const available = isNewerVersion(remoteManifest.version, this.ctx.appVersion);
@@ -265,10 +394,13 @@ export class LanPeerUpdater {
     target: UpdateCheckResult
   ): Promise<{ ok: boolean; error?: string; cancelled?: boolean }> {
     if (this.activeLock) {
-      return { ok: false, error: 'Already updating from Wi-Fi.' };
+      return { ok: false, error: 'An update is already running.' };
     }
     if (!target.updateAvailable) {
       return { ok: false, error: 'Already up to date.' };
+    }
+    if (target.source === 'github' && !this.ctx.isOwnerEdition) {
+      return { ok: false, error: 'Online updates are enabled on Owner Edition only.' };
     }
 
     this.activeLock = true;
@@ -277,14 +409,14 @@ export class LanPeerUpdater {
 
     const emit = (partial: Omit<UpdateProgressEvent, 'source' | 'sourceLabel'>) => {
       this.ctx.emitProgress({
-        source: 'peer',
+        source: target.source,
         sourceLabel: target.sourceLabel,
         ...partial
       });
     };
 
     try {
-      // PATH A: Fast LAN Hot-Delta Patch (~300 KB, <2s relaunch)
+      // PATH A: Fast Zero-UAC Hot-Delta Patch (<2s relaunch)
       if (target.updateMode === 'hot-delta' && target.manifestUrl && target.patchDownloadUrl) {
         emit({
           phase: 'checking',
@@ -297,12 +429,12 @@ export class LanPeerUpdater {
           message: `Syncing v${target.latestVersion} from ${target.sourceLabel}...`
         });
 
-        const remoteManifest = await fetchLocalJson<DeltaManifest>(target.manifestUrl, abort.signal);
+        const remoteManifest = await fetchJsonUrl<DeltaManifest>(target.manifestUrl, abort.signal);
         const cacheDir = getUpdateCacheDir();
-        const zipDest = path.join(cacheDir, `lan-sync-${Date.now()}.zip`);
+        const zipDest = path.join(cacheDir, `sync-${Date.now()}.zip`);
 
         try {
-          await downloadLocalAtomic({
+          await downloadFileAtomic({
             url: target.patchDownloadUrl,
             destFinalPath: zipDest,
             signal: abort.signal,
@@ -316,7 +448,7 @@ export class LanPeerUpdater {
                 speedBytesPerSec: speed,
                 etaSeconds: eta,
                 changedFilesCount: target.changedFilesCount,
-                message: `Downloading v${target.latestVersion} over Wi-Fi from ${target.sourceLabel}...`
+                message: `Downloading v${target.latestVersion} from ${target.sourceLabel}...`
               });
             }
           });
@@ -339,7 +471,7 @@ export class LanPeerUpdater {
             currentRootDir: this.ctx.activeRoot,
             expectedDepsHash: this.ctx.depsHash,
             bundledNodeModulesDir: this.ctx.bundledNodeModules,
-            source: 'peer'
+            source: target.source
           });
 
           emit({
@@ -373,13 +505,17 @@ export class LanPeerUpdater {
         }
       }
 
-      // PATH B: Full Standalone .exe Transfer over Wi-Fi (if base engine changed)
+      // PATH B: Full Standalone .exe Fallback
       if (target.updateMode === 'full-standalone' && target.standaloneExeUrl) {
         const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
         const targetDir = portableDir && fs.existsSync(portableDir) ? portableDir : getUpdateCacheDir();
-        const exePath = path.join(targetDir, `LANForge-${target.latestVersion}.exe`);
+        const exeName =
+          target.source === 'github' && this.ctx.isOwnerEdition
+            ? `LANForge-Owner-${target.latestVersion}.exe`
+            : `LANForge-${target.latestVersion}.exe`;
+        const exePath = path.join(targetDir, exeName);
 
-        await downloadLocalAtomic({
+        await downloadFileAtomic({
           url: target.standaloneExeUrl,
           destFinalPath: exePath,
           signal: abort.signal,
@@ -392,7 +528,7 @@ export class LanPeerUpdater {
               totalBytes: total,
               speedBytesPerSec: speed,
               etaSeconds: eta,
-              message: `Copying LANForge v${target.latestVersion} from ${target.sourceLabel}...`
+              message: `Downloading ${exeName}...`
             });
           }
         });
@@ -404,7 +540,7 @@ export class LanPeerUpdater {
           totalBytes: target.changedBytes,
           speedBytesPerSec: 0,
           etaSeconds: 0,
-          message: `Launching LANForge v${target.latestVersion}...`
+          message: `Launching ${exeName}...`
         });
 
         const child = spawn(exePath, [], { detached: true, stdio: 'ignore' });
@@ -413,7 +549,7 @@ export class LanPeerUpdater {
         return { ok: true };
       }
 
-      throw new Error('Peer update package unavailable.');
+      throw new Error('Update package unavailable.');
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const cancelled = abort.signal.aborted || msg === 'CANCELLED' || msg.includes('AbortError');

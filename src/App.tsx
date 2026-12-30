@@ -16,6 +16,7 @@ import type {
   GameDefinition,
   LanPeerInfo,
   RuntimeDiagnostics,
+  UpdateCheckResult,
   UpdateProgressEvent,
   UserProfile
 } from '@shared/types';
@@ -60,6 +61,8 @@ export const App: React.FC = () => {
   const [cmdOpen, setCmdOpen] = useState(false);
 
   const [updateProgress, setUpdateProgress] = useState<UpdateProgressEvent | null>(null);
+  const [githubUpdate, setGithubUpdate] = useState<UpdateCheckResult | null>(null);
+  const [checkingGitHub, setCheckingGitHub] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -90,6 +93,9 @@ export const App: React.FC = () => {
       setPeers(peerList);
       setActiveRoom(room);
       setDiagnostics(diag);
+      if (diag.isOwnerEdition) {
+        api.updates.checkGitHub().then(setGithubUpdate).catch(() => {});
+      }
     });
 
     const unsubPeers = api.lan.onPeersUpdated(setPeers);
@@ -177,6 +183,32 @@ export const App: React.FC = () => {
     [isBusyUpdating, showToast]
   );
 
+  const handleCheckGitHub = useCallback(async () => {
+    if (!diagnostics?.isOwnerEdition || checkingGitHub || isBusyUpdating) return;
+    setCheckingGitHub(true);
+    try {
+      const res = await window.lanforge.updates.checkGitHub();
+      setGithubUpdate(res);
+      if (res.updateAvailable) {
+        showToast(`New version v${res.latestVersion} detected!`);
+      } else if (res.error) {
+        showToast(`Update check failed: ${res.error}`);
+      } else {
+        showToast(`Up to date (v${res.currentVersion}).`);
+      }
+    } finally {
+      setCheckingGitHub(false);
+    }
+  }, [diagnostics?.isOwnerEdition, checkingGitHub, isBusyUpdating, showToast]);
+
+  const handleApplyGitHubUpdate = useCallback(
+    async (target: UpdateCheckResult) => {
+      if (isBusyUpdating) return;
+      await window.lanforge.updates.applyUpdate(target);
+    },
+    [isBusyUpdating]
+  );
+
   const handleImportGamePack = useCallback(async () => {
     const res = await window.lanforge.games.importPack();
     if (res.ok && res.games && res.game) {
@@ -204,6 +236,15 @@ export const App: React.FC = () => {
       { id: 'import-pack', label: 'Add New Game Pack (.zip)', section: 'Games', run: () => handleImportGamePack() },
       { id: 'profile', label: 'Edit Player Name & Wi-Fi Sync', section: 'Settings', run: () => setProfileModalOpen(true) }
     ];
+    if (diagnostics?.isOwnerEdition) {
+      base.push({
+        id: 'owner-check-updates',
+        label: 'Check for New Release (Owner)',
+        section: 'Owner',
+        hint: 'GitHub',
+        run: () => void handleCheckGitHub()
+      });
+    }
     for (const g of games) {
       base.push({
         id: `host-${g.id}`,
@@ -214,7 +255,7 @@ export const App: React.FC = () => {
       });
     }
     return base;
-  }, [games, openHostModal, handleImportGamePack]);
+  }, [games, diagnostics?.isOwnerEdition, openHostModal, handleImportGamePack, handleCheckGitHub]);
 
   const reducedMotion = Boolean(profile?.reducedMotion);
 
@@ -228,7 +269,8 @@ export const App: React.FC = () => {
             <span className="app-brand-name">LANFORGE</span>
           </div>
           <span className={`ver-pill tabular ${diagnostics?.usingHotOverlay ? 'is-overlay' : ''}`}>
-            v{diagnostics?.appVersion || '2.0.0'}
+            v{diagnostics?.appVersion || '2.1.0'}
+            {diagnostics?.isOwnerEdition ? ' • OWNER' : ''}
           </span>
         </div>
 
@@ -241,6 +283,23 @@ export const App: React.FC = () => {
         </div>
 
         <div className="titlebar-right no-drag">
+          {diagnostics?.isOwnerEdition && githubUpdate?.updateAvailable && (
+            <button
+              type="button"
+              className="update-alert-pill"
+              style={{
+                borderColor: 'rgba(56, 189, 248, 0.6)',
+                background: 'rgba(56, 189, 248, 0.18)',
+                color: '#BAE6FD'
+              }}
+              disabled={isBusyUpdating}
+              onClick={() => handleApplyGitHubUpdate(githubUpdate)}
+            >
+              <Zap size={12} />
+              Update v{githubUpdate.latestVersion}
+            </button>
+          )}
+
           {newerPeer && (
             <button
               type="button"
@@ -405,17 +464,20 @@ export const App: React.FC = () => {
               peers={peers}
               games={games}
               diagnostics={diagnostics}
+              githubUpdate={githubUpdate}
               reducedMotion={reducedMotion}
               isBusyUpdating={isBusyUpdating}
               onRefresh={async () => {
                 const updated = await window.lanforge.lan.refreshDiscovery();
                 setPeers(updated);
+                if (diagnostics?.isOwnerEdition) void handleCheckGitHub();
                 showToast('Scanned local Wi-Fi for hosts.');
               }}
               onOpenHostModal={openHostModal}
               onOpenActiveLobby={() => setTab('lobby')}
               onJoinRoom={handleJoinRoom}
               onUpdateFromPeer={handleUpdateFromPeer}
+              onApplyGitHubUpdate={handleApplyGitHubUpdate}
               onNavigateVault={() => setTab('vault')}
             />
           )}
@@ -496,12 +558,17 @@ export const App: React.FC = () => {
           open={profileModalOpen}
           profile={profile}
           diagnostics={diagnostics}
+          githubUpdate={githubUpdate}
+          checkingGitHub={checkingGitHub}
+          isBusyUpdating={isBusyUpdating}
           onClose={() => setProfileModalOpen(false)}
           onSave={async (next) => {
             const saved = await window.lanforge.profile.save(next);
             setProfile(saved);
             showToast('Profile saved.');
           }}
+          onCheckGitHub={handleCheckGitHub}
+          onApplyGitHubUpdate={handleApplyGitHubUpdate}
           onExportBackup={async () => {
             const res = await window.lanforge.profile.exportBackup();
             if (res.ok) showToast('Profile backup saved.');

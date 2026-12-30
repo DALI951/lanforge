@@ -1,13 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { HardDriveDownload, Save, Upload, Wifi, X } from 'lucide-react';
-import type { RuntimeDiagnostics, UserProfile } from '@shared/types';
+import { CloudDownload, HardDriveDownload, RefreshCw, Save, Upload, Wifi, X } from 'lucide-react';
+import type { RuntimeDiagnostics, UpdateCheckResult, UserProfile } from '@shared/types';
 
 interface ProfileModalProps {
   open: boolean;
   profile: UserProfile;
   diagnostics: RuntimeDiagnostics | null;
+  githubUpdate: UpdateCheckResult | null;
+  checkingGitHub: boolean;
+  isBusyUpdating: boolean;
   onClose: () => void;
   onSave: (next: UserProfile) => Promise<void>;
+  onCheckGitHub: () => Promise<void>;
+  onApplyGitHubUpdate: (target: UpdateCheckResult) => Promise<void>;
   onExportBackup: () => Promise<void>;
   onImportBackup: () => Promise<void>;
 }
@@ -18,8 +23,13 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   open,
   profile,
   diagnostics,
+  githubUpdate,
+  checkingGitHub,
+  isBusyUpdating,
   onClose,
   onSave,
+  onCheckGitHub,
+  onApplyGitHubUpdate,
   onExportBackup,
   onImportBackup
 }) => {
@@ -81,7 +91,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
         <div>
           <h1 id="profile-modal-title" className="h2">Player &amp; Wi-Fi Sync</h1>
           <div className="muted" style={{ fontSize: '0.78rem' }}>
-            Version v{diagnostics?.appVersion || '2.0.0'} • Local Wi-Fi Sync
+            Version v{diagnostics?.appVersion || '2.1.0'}
+            {diagnostics?.isOwnerEdition ? ' • Owner Edition (GitHub + Wi-Fi Sync)' : ' • Local Wi-Fi Sync'}
           </div>
         </div>
         <button type="button" className="win-btn" onClick={onClose} aria-label="Close">
@@ -182,6 +193,56 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                 {draft.shareUpdatesOnLan ? 'ON' : 'OFF'}
               </button>
             </div>
+
+            {diagnostics?.isOwnerEdition && (
+              <div
+                style={{
+                  marginTop: 4,
+                  paddingTop: 10,
+                  borderTop: '1px solid rgba(255,255,255,0.08)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <CloudDownload size={15} color="#38BDF8" />
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.84rem' }}>Owner Update Sync (GitHub)</div>
+                      <div style={{ fontSize: '0.74rem', color: 'var(--ink-2)' }}>
+                        {githubUpdate?.updateAvailable
+                          ? `v${githubUpdate.latestVersion} ready — install here & friends auto-update over Wi-Fi`
+                          : `Up to date • Served ${diagnostics.peerUpdatesServedCount} Wi-Fi updates this session`}
+                      </div>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ minHeight: 32, padding: '5px 10px', fontSize: '0.74rem' }}
+                      disabled={checkingGitHub || isBusyUpdating}
+                      onClick={onCheckGitHub}
+                    >
+                      <RefreshCw size={12} />
+                      {checkingGitHub ? 'Checking...' : 'Check'}
+                    </button>
+                    {githubUpdate?.updateAvailable && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ minHeight: 32, padding: '5px 11px', fontSize: '0.74rem' }}
+                        disabled={isBusyUpdating}
+                        onClick={() => onApplyGitHubUpdate(githubUpdate)}
+                      >
+                        Update v{githubUpdate.latestVersion}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>

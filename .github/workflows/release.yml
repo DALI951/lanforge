@@ -41,10 +41,26 @@ jobs:
           npm run test:hot-updater
           npm run test:lan
 
-      - name: Build Standalone Windows Portable App (.exe)
+      - name: Build Friends Standalone Portable App (.exe)
         run: npx electron-builder --win portable --publish never
 
-      - name: Resolve release tag and verify all 3 release assets
+      - name: Build Owner Edition Standalone Portable App (.exe)
+        shell: pwsh
+        run: |
+          '{"ownerEdition":true}' | Set-Content -Encoding UTF8 -Path owner.json
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ownerCfg = $pkg.build
+          $ownerCfg.files = @('dist/**/*', 'dist-electron/**/*', 'assets/**/*', 'package.json', 'owner.json')
+          $ownerCfg.win.artifactName = 'LANForge-Owner-${version}.exe'
+          $ownerCfg.portable.artifactName = 'LANForge-Owner-${version}.exe'
+          $ownerCfg | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 -Path owner-builder.json
+          try {
+            npx electron-builder --win portable --config owner-builder.json --publish never
+          } finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue owner.json, owner-builder.json
+          }
+
+      - name: Resolve release tag and verify all 4 release assets
         id: meta
         shell: pwsh
         run: |
@@ -61,13 +77,14 @@ jobs:
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
 
-          $exe = "release/LANForge-$ver.exe"
+          $friendsExe = "release/LANForge-$ver.exe"
+          $ownerExe = "release/LANForge-Owner-$ver.exe"
           $manifest = "release/delta-manifest.json"
           $patch = "release/lanforge-hot-patch.zip"
-          foreach ($f in @($exe, $manifest, $patch)) {
+          foreach ($f in @($friendsExe, $ownerExe, $manifest, $patch)) {
             if (!(Test-Path $f)) { throw "Missing required release artifact: $f" }
           }
-          Get-Item $exe, $manifest, $patch | Select-Object Name, Length
+          Get-Item $friendsExe, $ownerExe, $manifest, $patch | Select-Object Name, Length
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -79,5 +96,6 @@ jobs:
           prerelease: false
           files: |
             release/LANForge-${{ steps.meta.outputs.version }}.exe
+            release/LANForge-Owner-${{ steps.meta.outputs.version }}.exe
             release/delta-manifest.json
             release/lanforge-hot-patch.zip

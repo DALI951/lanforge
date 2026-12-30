@@ -47,6 +47,7 @@ export interface UserProfile {
   avatarBadge: string;
   shareUpdatesOnLan: boolean;
   autoUpdateFromLan: boolean;
+  autoUpdateFromGitHub?: boolean;
   preferredRoomName: string;
   reducedMotion: boolean;
 }
@@ -145,10 +146,10 @@ export interface DeltaManifest {
 }
 
 export interface UpdateCheckResult {
-  source: 'peer';
+  source: 'peer' | 'github';
   sourceLabel: string;
-  peerIp: string;
-  peerPort: number;
+  peerIp?: string;
+  peerPort?: number;
   currentVersion: string;
   latestVersion: string;
   updateAvailable: boolean;
@@ -160,6 +161,7 @@ export interface UpdateCheckResult {
   patchDownloadUrl?: string;
   manifestUrl?: string;
   standaloneExeUrl?: string;
+  releaseNotes?: string;
   error?: string;
 }
 
@@ -174,7 +176,7 @@ export interface UpdateProgressEvent {
     | 'restarting'
     | 'error'
     | 'cancelled';
-  source: 'peer';
+  source: 'peer' | 'github';
   sourceLabel: string;
   percent: number;
   transferredBytes: number;
@@ -189,6 +191,7 @@ export interface RuntimeDiagnostics {
   appVersion: string;
   bundledVersion: string;
   isPackaged: boolean;
+  isOwnerEdition: boolean;
   usingHotOverlay: boolean;
   localIps: string[];
   updateServerPort: number;

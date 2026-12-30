@@ -1,6 +1,11 @@
-# LANForge v2.0.0 — Standalone Multi-Game Wi-Fi LAN Party Hub
+# LANForge v2.1.0 — Standalone Multi-Game Wi-Fi LAN Party Hub
 
-**LANForge** is a standalone portable Windows LAN Party Hub with **12 playable built-in multiplayer games** for **1 to 10 players** over the same Wi-Fi — no setup wizard, no internet needed, and **automatic Peer-to-Peer Wi-Fi Updates**.
+**LANForge** is a standalone portable Windows LAN Party Hub with **12 playable built-in multiplayer games** for **1 to 10 players** over the same Wi-Fi — no setup wizard and **automatic Peer-to-Peer Wi-Fi Updates**.
+
+## Two Standalone Executables Included in Every Release
+
+- **`LANForge-<version>.exe` (Friends Edition — Pure LAN-Only):** Zero GitHub connections or UI. Friends simply open it, type their name, join or host games, and update automatically over Wi-Fi from your PC whenever you have a newer version.
+- **`LANForge-Owner-<version>.exe` (Owner Edition — Just for You):** Automatically detects new GitHub Releases, installs `<2s` Zero-UAC Hot-Delta updates on your PC, and automatically shares the update over Wi-Fi to everyone running the Friends edition.
 
 ## Features
 

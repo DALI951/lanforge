@@ -36,9 +36,11 @@ const bundledPkg = readJsonSafe<{ version?: string; dependencies?: Record<string
   path.join(bundledRoot, 'package.json')
 ) ?? activePkg;
 
-const appVersion = process.env.LANFORGE_ACTIVE_VERSION || String(activePkg.version ?? '2.0.0');
+const appVersion = process.env.LANFORGE_ACTIVE_VERSION || String(activePkg.version ?? '2.1.0');
 const bundledVersion = process.env.LANFORGE_BUNDLED_VERSION || String(bundledPkg.version ?? appVersion);
 const depsHash = computeDepsHash(bundledPkg);
+const isOwnerEdition =
+  fs.existsSync(path.join(bundledRoot, 'owner.json')) || process.env.LANFORGE_OWNER_MODE === '1';
 
 let mainWindow: BrowserWindow | null = null;
 let userProfile: UserProfile = loadUserProfile();
@@ -328,11 +330,12 @@ function registerIpc(): void {
   ipcMain.handle('lan:send-chat', (_ev, text: string) => lanEngine?.sendChat(text));
   ipcMain.handle('lan:send-game-packet', (_ev, payload: unknown) => lanEngine?.sendGamePacket(payload));
 
-  // Pure LAN Peer-to-Peer Updater (Zero GitHub)
+  // Updater (Friends = Pure LAN P2P; Owner Edition = GitHub + LAN P2P)
   ipcMain.handle('updates:diagnostics', (): RuntimeDiagnostics => ({
     appVersion,
     bundledVersion,
     isPackaged: app.isPackaged,
+    isOwnerEdition,
     usingHotOverlay: usingOverlay,
     localIps: getLocalIPv4Addresses().map((n) => n.address),
     updateServerPort: peerUpdateServer?.getPort() ?? 0,
@@ -340,6 +343,7 @@ function registerIpc(): void {
     shareUpdatesOnLan: userProfile.shareUpdatesOnLan,
     autoUpdateFromLan: userProfile.autoUpdateFromLan
   }));
+  ipcMain.handle('updates:check-github', () => updater!.checkGitHubUpdate());
   ipcMain.handle('updates:check-peer', (_ev, peerIp: string, peerPort: number, peerName: string) =>
     updater!.checkPeerUpdate(peerIp, peerPort, peerName)
   );
@@ -354,6 +358,7 @@ app.whenReady().then(async () => {
     activeRoot,
     appVersion,
     depsHash,
+    isOwnerEdition,
     getPeerName: () => userProfile.displayName,
     isSharingEnabled: () => userProfile.shareUpdatesOnLan
   });
@@ -365,6 +370,7 @@ app.whenReady().then(async () => {
     bundledNodeModules,
     appVersion,
     depsHash,
+    isOwnerEdition,
     emitProgress: (ev) => sendToWindow('updates:progress', ev)
   });
 

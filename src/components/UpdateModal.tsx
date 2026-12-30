@@ -54,7 +54,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({ progress, onCancel, on
               )}
               <div>
                 <h1 id="update-modal-title" className="h2" style={{ fontSize: '1.06rem' }}>
-                  Updating Over Wi-Fi
+                  {progress.source === 'github' ? 'Updating LANForge' : 'Updating Over Wi-Fi'}
                 </h1>
                 <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontFamily: 'var(--font-mono)' }}>
                   {progress.sourceLabel}

@@ -15,6 +15,7 @@ export interface PeerUpdateServerConfig {
   activeRoot: string;
   appVersion: string;
   depsHash: string;
+  isOwnerEdition?: boolean;
   getPeerName: () => string;
   isSharingEnabled: () => boolean;
 }
@@ -44,6 +45,8 @@ export class PeerUpdateServer {
   }
 
   hasStandaloneExe(): boolean {
+    // Never stream the Owner edition .exe to friends over LAN (friends receive the shared hot-patch zip instead)
+    if (this.cfg.isOwnerEdition) return false;
     return getRunningStandaloneExePath() !== null;
   }
 
@@ -103,7 +106,7 @@ export class PeerUpdateServer {
 
         const url = new URL(req.url || '/', 'http://127.0.0.1');
         if (url.pathname === '/lan-update/info') {
-          const exePath = getRunningStandaloneExePath();
+          const exePath = this.cfg.isOwnerEdition ? null : getRunningStandaloneExePath();
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(
             JSON.stringify({
@@ -140,7 +143,7 @@ export class PeerUpdateServer {
 
         // Full standalone .exe fallback over Wi-Fi if native runtime deps ever change
         if (url.pathname === '/lan-update/app.exe') {
-          const exePath = getRunningStandaloneExePath();
+          const exePath = this.cfg.isOwnerEdition ? null : getRunningStandaloneExePath();
           if (!exePath) {
             res.writeHead(404, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({ error: 'Standalone executable unavailable on this peer.' }));
