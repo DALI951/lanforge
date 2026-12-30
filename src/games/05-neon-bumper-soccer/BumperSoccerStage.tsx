@@ -212,9 +212,17 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     botCount: 0
   });
 
+  const settingMatchMinutes = room.settings?.matchMinutes;
+  const settingBallSize = room.settings?.ballSize;
+  const settingInfiniteBoost = room.settings?.infiniteBoost;
   const config = useMemo(
-    () => parseSimConfig(room.mode, room.settings),
-    [room.mode, room.settings]
+    () =>
+      parseSimConfig(room.mode, {
+        matchMinutes: settingMatchMinutes ?? 4,
+        ballSize: settingBallSize ?? 'Standard',
+        infiniteBoost: settingInfiniteBoost ?? false
+      }),
+    [room.mode, settingMatchMinutes, settingBallSize, settingInfiniteBoost]
   );
 
   // Keep latest selfPlayerId/isHost accessible in callbacks without re-subscribing
@@ -407,13 +415,13 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     };
   }, []);
 
-  // Initialize Host Simulation
+  // Initialize Host Simulation (primitive deps prevent resets on 3s LAN ping/room-state broadcasts!)
   useEffect(() => {
     if (!room.isHost) {
       simRef.current = null;
       return;
     }
-    const sim = new SoccerSimulation(room.players, config);
+    const sim = new SoccerSimulation(roomMetaRef.current.players, config);
     simRef.current = sim;
     ballTrailsRef.current.clear();
     particlesRef.current = [];
@@ -427,7 +435,7 @@ export const BumperSoccerStage: React.FC<BuiltInGameProps> = ({
     prevSnapRef.current = initialSnap;
     currSnapRecvAtRef.current = performance.now();
     window.lanforge?.lan?.sendGamePacket?.(initialSnap);
-  }, [room.isHost, room.roomId, config]);
+  }, [room.isHost, room.roomId, room.startedAt, config]);
 
   // Subscribe to LAN packets (host receives client inputs; clients receive host snapshots)
   useEffect(() => {
