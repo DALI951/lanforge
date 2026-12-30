@@ -10,6 +10,7 @@ const { BUILT_IN_GAME_SLOTS } = require(path.join(root, 'dist-electron', 'shared
 const makeProfile = (id, name, color) => ({
   playerId: id,
   displayName: name,
+  hasSetName: true,
   avatarColor: color,
   avatarBadge: name.slice(0, 2).toUpperCase(),
   shareUpdatesOnLan: true,

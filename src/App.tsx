@@ -23,6 +23,7 @@ import { CommandPalette, type CommandAction } from '@/components/CommandPalette'
 import { HostRoomModal } from '@/components/HostRoomModal';
 import { ProfileModal } from '@/components/ProfileModal';
 import { UpdateModal } from '@/components/UpdateModal';
+import { WelcomeNameModal } from '@/components/WelcomeNameModal';
 import { ActiveLobbyView } from '@/views/ActiveLobbyView';
 import { GameVaultView } from '@/views/GameVaultView';
 import { LanBrowserView } from '@/views/LanBrowserView';
@@ -252,6 +253,34 @@ export const App: React.FC = () => {
             </button>
           )}
 
+          {profile && (
+            <button
+              type="button"
+              className="cmd-trigger"
+              style={{ padding: '4px 10px 4px 5px', gap: 7, color: 'var(--ink-1)' }}
+              onClick={() => setProfileModalOpen(true)}
+              title="Click to change your player name"
+            >
+              <span
+                style={{
+                  width: 20,
+                  height: 20,
+                  borderRadius: 6,
+                  background: profile.avatarColor,
+                  color: '#060911',
+                  display: 'grid',
+                  placeItems: 'center',
+                  fontFamily: 'var(--font-display)',
+                  fontWeight: 900,
+                  fontSize: '0.62rem'
+                }}
+              >
+                {profile.avatarBadge}
+              </span>
+              <span style={{ fontWeight: 700, fontSize: '0.76rem' }}>{profile.displayName}</span>
+            </button>
+          )}
+
           <span className="wifi-status-pill tabular" title="Local Wi-Fi address">
             <span className="pulse-dot" aria-hidden="true" />
             {diagnostics?.localIps[0] || 'Wi-Fi'}
@@ -445,6 +474,18 @@ export const App: React.FC = () => {
         onClose={() => setHostModalOpen(false)}
         onConfirm={handleHostConfirm}
       />
+
+      {profile && (
+        <WelcomeNameModal
+          open={!profile.hasSetName}
+          profile={profile}
+          onComplete={async (next) => {
+            const saved = await window.lanforge.profile.save(next);
+            setProfile(saved);
+            showToast(`Welcome, ${saved.displayName}!`);
+          }}
+        />
+      )}
 
       {profile && (
         <ProfileModal

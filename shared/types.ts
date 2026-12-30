@@ -42,6 +42,7 @@ export interface GameDefinition {
 export interface UserProfile {
   playerId: string;
   displayName: string;
+  hasSetName: boolean;
   avatarColor: string;
   avatarBadge: string;
   shareUpdatesOnLan: boolean;

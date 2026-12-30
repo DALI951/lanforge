@@ -51,6 +51,7 @@ function defaultProfile(): UserProfile {
   return {
     playerId: crypto.randomUUID(),
     displayName: hostShort,
+    hasSetName: false,
     avatarColor: color,
     avatarBadge: hostShort.slice(0, 2).toUpperCase(),
     shareUpdatesOnLan: true,
@@ -71,6 +72,7 @@ export function loadUserProfile(): UserProfile {
     ...loaded,
     playerId: loaded?.playerId || base.playerId,
     displayName: (loaded?.displayName || base.displayName).trim().slice(0, 20),
+    hasSetName: Boolean(loaded?.hasSetName),
     avatarBadge: ((loaded?.displayName || base.displayName).trim().slice(0, 2) || 'LF').toUpperCase()
   };
 
@@ -81,11 +83,13 @@ export function loadUserProfile(): UserProfile {
 }
 
 export function saveUserProfile(profile: UserProfile): UserProfile {
+  const cleanName = (profile.displayName || 'Player').trim().slice(0, 20) || 'Player';
   const sanitized: UserProfile = {
     ...profile,
-    displayName: (profile.displayName || 'Player').trim().slice(0, 20) || 'Player',
-    avatarBadge: ((profile.displayName || 'PL').trim().slice(0, 2) || 'PL').toUpperCase(),
-    preferredRoomName: (profile.preferredRoomName || 'LAN Party Room').trim().slice(0, 32) || 'LAN Party Room'
+    displayName: cleanName,
+    hasSetName: Boolean(profile.hasSetName),
+    avatarBadge: (cleanName.slice(0, 2) || 'PL').toUpperCase(),
+    preferredRoomName: (profile.preferredRoomName || `${cleanName}'s Room`).trim().slice(0, 32) || `${cleanName}'s Room`
   };
   const json = JSON.stringify(sanitized, null, 2) + '\n';
   writeFileAtomic(path.join(getAppDataRoot(), 'profile.json'), json);

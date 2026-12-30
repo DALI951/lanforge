@@ -58,7 +58,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    await onSave(draft);
+    await onSave({ ...draft, hasSetName: true });
     setSaved(true);
     setTimeout(() => {
       setSaved(false);
