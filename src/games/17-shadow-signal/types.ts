@@ -102,6 +102,7 @@ export interface PlayerState {
   name: string;
   color: string;
   isBot: boolean;
+  disconnected?: boolean;
   role: PlayerRole;
   alive: boolean;
   x: number;
@@ -174,6 +175,7 @@ export interface SnapshotPlayer {
   name: string;
   color: string;
   isBot: boolean;
+  disconnected?: boolean;
   role: PlayerRole;
   alive: boolean;
   x: number;

@@ -316,6 +316,13 @@ export const Strike16Stage: React.FC<BuiltInGameProps> = ({ room, onExitToLobby 
     };
   }, [room.roomId, room.mode, room.settings?.map, room.settings?.roundsToWin, room.settings?.startMoney]);
 
+  // Keep host roster disconnect/rejoin state synced without deleting players
+  useEffect(() => {
+    if (room.isHost) {
+      engineRef.current?.syncRoster(room.players);
+    }
+  }, [room.isHost, room.players]);
+
   const handleBuy = (item: WeaponId | 'kevlar') => {
     const engine = engineRef.current;
     if (!engine) return;

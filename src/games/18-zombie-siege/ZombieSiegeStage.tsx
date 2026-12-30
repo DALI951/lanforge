@@ -2,18 +2,23 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Crosshair,
+  Expand,
   Flame,
   Heart,
   HelpCircle,
   LogOut,
+  Map as MapIcon,
+  Palette,
   RotateCcw,
   Shield,
   ShoppingBag,
   Skull,
+  Sparkles,
   Volume2,
   VolumeX,
   X,
-  Zap
+  Zap,
+  ZoomIn
 } from 'lucide-react';
 import type { BuiltInGameProps } from '../sdk';
 import { zombieAudio } from './audio';
@@ -29,9 +34,10 @@ import {
   AMMO_COST,
   ARENA_H,
   ARENA_W,
+  AURA_OPTIONS,
   FRAG_COST,
   GATE_DEFS,
-  GATE_UPGRADE_COSTS,
+  HAT_OPTIONS,
   IN_DASH,
   IN_DOWN,
   IN_FIRE,
@@ -42,28 +48,42 @@ import {
   IN_RELOAD,
   IN_RIGHT,
   IN_UP,
-  JUGG_PERK_COST,
   MAX_FRAGS,
   MAX_MINES,
+  MAX_UPGRADE_TIER,
   MED_COST,
   MINE_COST,
   MYSTERY_BOX_COST,
-  SPEED_PERK_COST,
-  STATIONS,
+  SHARE_CASH_AMOUNT,
+  SKIN_OPTIONS,
+  TRACER_OPTIONS,
+  computeArenaLayout,
+  formatCash,
+  getAreaExpandCost,
+  getGateTierName,
+  getGateUpgradeCost,
+  getPerkUpgradeCost,
+  getTierBadgeColor,
+  loadSavedCosmetics,
+  saveCosmetics,
+  type ArenaSizeId,
   type ClientActionPacket,
   type DifficultyId,
   type GamePacket,
   type HostSnapshotPacket,
   type ModeId,
+  type PlayerCosmetics,
   type PlayerInput,
   type SfxKey,
   type WeaponId
 } from './types';
-import { WEAPON_DEFS, WEAPON_ORDER, getWeaponUpgradeCost } from './weapons';
+import { WEAPON_DEFS, WEAPON_ORDER, getWeaponDamage, getWeaponUpgradeCost } from './weapons';
 import './zombie-siege.css';
 
 const SNAP_INTERVAL_MS = 50; // 20Hz compact snapshots
 const HUD_INTERVAL_MS = 85; // <= 12Hz React HUD updates
+
+type ShopTab = 'weapons' | 'base' | 'cosmetics';
 
 function formatTime(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
@@ -86,7 +106,7 @@ function interpolateSnapshot(
     ...curr,
     players: curr.players.map((p) => {
       const pp = prevPlayers.get(p.id);
-      if (!pp || Math.hypot(p.x - pp.x, p.y - pp.y) > 200) return p;
+      if (!pp || Math.hypot(p.x - pp.x, p.y - pp.y) > 260) return p;
       return {
         ...p,
         x: pp.x + (p.x - pp.x) * t,
@@ -95,7 +115,7 @@ function interpolateSnapshot(
     }),
     zombies: curr.zombies.map((z) => {
       const pz = prevZombies.get(z.id);
-      if (!pz || Math.hypot(z.x - pz.x, z.y - pz.y) > 140) return z;
+      if (!pz || Math.hypot(z.x - pz.x, z.y - pz.y) > 180) return z;
       return {
         ...z,
         x: pz.x + (z.x - pz.x) * t,
@@ -145,8 +165,19 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
   const [hudSnap, setHudSnap] = useState<HostSnapshotPacket | null>(null);
   const [shopOpen, setShopOpen] = useState(false);
+  const [shopTab, setShopTab] = useState<ShopTab>('weapons');
   const [showHelp, setShowHelp] = useState(false);
   const [muted, setMuted] = useState(() => zombieAudio.isMuted());
+  const [cosmetics, setCosmetics] = useState<PlayerCosmetics>(() => loadSavedCosmetics());
+  const [cameraZoom, setCameraZoom] = useState(1.0);
+  const [showMinimap, setShowMinimap] = useState(false);
+
+  const cameraZoomRef = useRef(cameraZoom);
+  cameraZoomRef.current = cameraZoom;
+  const showMinimapRef = useRef(showMinimap);
+  showMinimapRef.current = showMinimap;
+  const cosmeticsRef = useRef(cosmetics);
+  cosmeticsRef.current = cosmetics;
 
   const sendPacket = useCallback((pkt: GamePacket) => {
     try {
@@ -166,12 +197,16 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     const rawDiff = String(r.settings?.difficulty ?? 'Standard');
     const difficulty: DifficultyId =
       rawDiff === 'Frenzy' || rawDiff === 'Nightmare' ? rawDiff : 'Standard';
+    const rawArena = String(r.settings?.arenaScale ?? 'Standard');
+    const arenaScale: ArenaSizeId =
+      rawArena === 'Large' || rawArena === 'Massive' ? rawArena : 'Standard';
     const startWave = Number(r.settings?.startWave ?? 1);
     const turretsEnabled = r.settings?.turrets !== false;
 
     return {
       mode,
       difficulty,
+      arenaScale,
       startWave: Number.isFinite(startWave) ? startWave : 1,
       turretsEnabled,
       players: r.players
@@ -205,18 +240,30 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
   }, []);
 
   const dispatchAction = useCallback(
-    (action: ClientActionPacket['action'], weaponId?: WeaponId, padId?: number) => {
+    (
+      action: ClientActionPacket['action'],
+      weaponId?: WeaponId,
+      padId?: number,
+      cos?: PlayerCosmetics
+    ) => {
       zombieAudio.unlock();
       if (roomRef.current.isHost && simRef.current) {
         if (action === 'restart') {
           simRef.current.restart(roomRef.current.players);
+          simRef.current.handleAction(
+            roomRef.current.selfPlayerId,
+            'set_cosmetics',
+            undefined,
+            undefined,
+            cosmeticsRef.current
+          );
           const first = simRef.current.buildSnapshot(true);
           pushLocalSnapshot(first);
           setHudSnap(first);
           sendPacket(first);
           return;
         }
-        simRef.current.handleAction(roomRef.current.selfPlayerId, action, weaponId, padId);
+        simRef.current.handleAction(roomRef.current.selfPlayerId, action, weaponId, padId, cos);
       } else {
         sendPacket({
           tag: 'lf18',
@@ -224,11 +271,24 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           epoch: epochRef.current,
           action,
           weaponId,
-          padId
+          padId,
+          cosmetics: cos
         });
       }
     },
     [pushLocalSnapshot, sendPacket]
+  );
+
+  const updateCosmeticField = useCallback(
+    <K extends keyof PlayerCosmetics>(field: K, value: PlayerCosmetics[K]) => {
+      setCosmetics((prev) => {
+        const next = { ...prev, [field]: value };
+        saveCosmetics(next);
+        dispatchAction('set_cosmetics', undefined, undefined, next);
+        return next;
+      });
+    },
+    [dispatchAction]
   );
 
   const buildCurrentInput = useCallback((): PlayerInput => {
@@ -246,9 +306,10 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     if (ks.has('KeyG') || st.rmb) bits |= IN_GRENADE;
     if (ks.has('KeyF')) bits |= IN_MINE;
 
-    const selfP = snapBufRef.current.curr?.players.find((p) => p.id === roomRef.current.selfPlayerId);
-    const sx = selfP?.x ?? ARENA_W * 0.5;
-    const sy = selfP?.y ?? ARENA_H * 0.5;
+    const curr = snapBufRef.current.curr;
+    const selfP = curr?.players.find((p) => p.id === roomRef.current.selfPlayerId);
+    const sx = selfP?.x ?? (curr?.arenaW ?? ARENA_W) * 0.5;
+    const sy = selfP?.y ?? (curr?.arenaH ?? ARENA_H) * 0.5;
     const aimAngle = Math.round(Math.atan2(st.mouseWorldY - sy, st.mouseWorldX - sx) * 100) / 100;
 
     return {
@@ -269,11 +330,27 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     const isHost = roomRef.current.isHost;
     if (isHost) {
       const sim = new ZombieSiegeSimulation(parseSimConfig());
+      sim.handleAction(
+        roomRef.current.selfPlayerId,
+        'set_cosmetics',
+        undefined,
+        undefined,
+        cosmeticsRef.current
+      );
       simRef.current = sim;
       const firstSnap = sim.buildSnapshot(true);
       pushLocalSnapshot(firstSnap);
       setHudSnap(firstSnap);
       sendPacket(firstSnap);
+    } else {
+      // Sync saved cosmetics to host on join
+      sendPacket({
+        tag: 'lf18',
+        type: 'action',
+        epoch: epochRef.current,
+        action: 'set_cosmetics',
+        cosmetics: cosmeticsRef.current
+      });
     }
 
     const unsub = window.lanforge?.lan?.onGamePacket?.(({ fromId, payload }) => {
@@ -282,7 +359,17 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
       if (pkt.type === 'snap') {
         if (roomRef.current.isHost) return;
+        const prevEpoch = epochRef.current;
         pushLocalSnapshot(pkt);
+        if (pkt.epoch > prevEpoch) {
+          sendPacket({
+            tag: 'lf18',
+            type: 'action',
+            epoch: pkt.epoch,
+            action: 'set_cosmetics',
+            cosmetics: cosmeticsRef.current
+          });
+        }
         return;
       }
 
@@ -297,7 +384,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           aimY: pkt.aimY
         });
       } else if (pkt.type === 'action' && pkt.action !== 'restart') {
-        simRef.current.handleAction(fromId, pkt.action, pkt.weaponId, pkt.padId);
+        simRef.current.handleAction(fromId, pkt.action, pkt.weaponId, pkt.padId, pkt.cosmetics);
       }
     });
 
@@ -324,15 +411,26 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
       if (e.code === 'KeyB') {
         setShopOpen((v) => !v);
+      } else if (e.code === 'KeyC') {
+        setShopOpen(true);
+        setShopTab('cosmetics');
+      } else if (e.code === 'KeyM') {
+        setShowMinimap((v) => !v);
+      } else if (e.code === 'KeyZ') {
+        setCameraZoom((z) => (z < 1.1 ? 1.4 : z < 1.65 ? 1.85 : 1.0));
       } else if (e.code === 'Escape') {
         setShopOpen(false);
         setShowHelp(false);
       } else if (e.code === 'KeyE') {
         const curr = snapBufRef.current.curr;
-        const selfP = curr?.players.find((p) => p.id === roomRef.current.selfPlayerId);
-        const arsenal = STATIONS.find((s) => s.id === 'arsenal');
-        if (selfP && !selfP.downed && arsenal && Math.hypot(selfP.x - arsenal.x, selfP.y - arsenal.y) <= arsenal.radius + 20) {
-          setShopOpen(true);
+        if (curr) {
+          const layout = computeArenaLayout(curr.baseScale ?? 1, curr.areaLevel ?? 1);
+          const selfP = curr.players.find((p) => p.id === roomRef.current.selfPlayerId);
+          const arsenal = layout.stations.find((s) => s.id === 'arsenal');
+          if (selfP && !selfP.downed && arsenal && Math.hypot(selfP.x - arsenal.x, selfP.y - arsenal.y) <= arsenal.radius + 20) {
+            setShopOpen(true);
+            setShopTab('weapons');
+          }
         }
       } else if (e.code >= 'Digit1' && e.code <= 'Digit6') {
         const idx = Number(e.code.charAt(5)) - 1;
@@ -343,6 +441,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             dispatchAction('switch_weapon', wid);
           } else {
             setShopOpen(true);
+            setShopTab('weapons');
           }
         }
       }
@@ -443,6 +542,8 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             const alpha = Math.min(1, (now - buf.currAt) / SNAP_INTERVAL_MS);
             renderSnap = interpolateSnapshot(buf.prev, buf.curr, alpha);
           }
+          const autoRadar =
+            showMinimapRef.current || cameraZoomRef.current > 1.05 || (renderSnap.areaLevel ?? 1) >= 3;
           transformRef.current = renderZombieSiegeFrame(
             ctx,
             cssW,
@@ -450,7 +551,9 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             renderSnap,
             vfxRef.current,
             roomRef.current.selfPlayerId,
-            now / 1000
+            now / 1000,
+            cameraZoomRef.current,
+            autoRadar
           );
         }
       }
@@ -480,9 +583,21 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
     if (e.button === 2) inputRef.current.rmb = true;
   };
 
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    const delta = e.deltaY < 0 ? 0.16 : -0.16;
+    setCameraZoom((z) => Math.round(Math.max(1.0, Math.min(2.4, z + delta)) * 100) / 100);
+  };
+
   const selfP = hudSnap?.players.find((p) => p.id === room.selfPlayerId);
   const boss = hudSnap?.zombies.find((z) => z.k === 'juggernaut');
-  const nextGateCost = hudSnap && hudSnap.gateTier < 3 ? GATE_UPGRADE_COSTS[hudSnap.gateTier - 1] : 0;
+  const gateTier = hudSnap?.gateTier ?? 1;
+  const areaLevel = hudSnap?.areaLevel ?? 1;
+  const nextGateCost = gateTier < MAX_UPGRADE_TIER ? getGateUpgradeCost(gateTier) : 0;
+  const nextAreaCost = areaLevel < MAX_UPGRADE_TIER ? getAreaExpandCost(areaLevel) : 0;
+  const juggCost = selfP && selfP.perkJugg < MAX_UPGRADE_TIER ? getPerkUpgradeCost('jugg', selfP.perkJugg) : 0;
+  const speedCost = selfP && selfP.perkSpeed < MAX_UPGRADE_TIER ? getPerkUpgradeCost('speed', selfP.perkSpeed) : 0;
+  const critCost = selfP && selfP.perkCrit < MAX_UPGRADE_TIER ? getPerkUpgradeCost('crit', selfP.perkCrit) : 0;
+  const greedCost = selfP && selfP.perkGreed < MAX_UPGRADE_TIER ? getPerkUpgradeCost('greed', selfP.perkGreed) : 0;
 
   return (
     <div className="zs-root">
@@ -491,6 +606,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
         className="zs-canvas"
         onMouseMove={handleCanvasMouseMove}
         onMouseDown={handleCanvasMouseDown}
+        onWheel={handleCanvasWheel}
         onContextMenu={(e) => e.preventDefault()}
       />
 
@@ -504,7 +620,9 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
               {hudSnap && hudSnap.maxWaves > 0 ? ` / ${hudSnap.maxWaves}` : ''}
             </span>
             <span style={{ color: '#64748B' }}>•</span>
-            <span style={{ color: '#94A3B8', fontSize: 12 }}>{hudSnap?.mode ?? room.mode}</span>
+            <span style={{ color: '#94A3B8', fontSize: 12 }}>
+              SECTOR {areaLevel}/{MAX_UPGRADE_TIER}
+            </span>
           </div>
 
           <div className="zs-pill tabular">
@@ -520,18 +638,16 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
 
           {selfP && (
             <div className="zs-pill tabular">
-              <span className="zs-cash-badge">${selfP.cash}</span>
+              <span className="zs-cash-badge">{formatCash(selfP.cash)}</span>
               <span style={{ color: '#64748B' }}>•</span>
               <span style={{ fontSize: 12, color: '#CBD5E1' }}>{selfP.kills} KILLS</span>
-              {selfP.combo >= 3 && (
-                <span className="zs-combo-tag">×{selfP.combo}</span>
-              )}
+              {selfP.combo >= 3 && <span className="zs-combo-tag">×{selfP.combo}</span>}
             </div>
           )}
 
           {/* Perimeter Gate Integrity Mini-HUD */}
           {hudSnap && (
-            <div className="zs-pill zs-gate-hud" title="Perimeter Gate Integrity (North / South / West / East)">
+            <div className="zs-pill zs-gate-hud" title={`Gate Tier ${gateTier} — ${getGateTierName(gateTier)}`}>
               {GATE_DEFS.map((def, i) => {
                 const g = hudSnap.gates[i];
                 const pct = g && g.maxHp > 0 ? Math.round((g.hp / g.maxHp) * 100) : 0;
@@ -548,7 +664,6 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             </div>
           )}
 
-          {/* Active Squad Buff Timers */}
           {hudSnap && hudSnap.doubleCashTimer > 0 && (
             <div className="zs-pill zs-buff-gold tabular">
               <Zap size={13} />
@@ -571,13 +686,40 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
               onClick={() => dispatchAction('skip_prep')}
               title="Start wave immediately"
             >
-              <span>Start Wave Now</span>
+              <span>Start Wave</span>
             </button>
           )}
           <button
+            className="zs-icon-btn"
+            onClick={() => setCameraZoom((z) => (z < 1.1 ? 1.4 : z < 1.65 ? 1.85 : 1.0))}
+            title="Toggle Zoom / Follow Camera (Z or Mouse Wheel)"
+          >
+            <ZoomIn size={14} />
+            <span className="tabular">{cameraZoom <= 1.01 ? 'FIT' : `${cameraZoom.toFixed(1)}x`}</span>
+          </button>
+          <button
+            className="zs-icon-btn"
+            style={showMinimap ? { borderColor: '#38BDF8', color: '#BAE6FD' } : undefined}
+            onClick={() => setShowMinimap((v) => !v)}
+            title="Toggle Tactical Radar Minimap (M)"
+          >
+            <MapIcon size={14} />
+          </button>
+          <button
+            className="zs-icon-btn"
+            onClick={() => {
+              setShopOpen(true);
+              setShopTab('cosmetics');
+            }}
+            title="Operator Cosmetics & Skins (C)"
+          >
+            <Palette size={14} />
+            <span>Style</span>
+          </button>
+          <button
             className="zs-icon-btn accent"
             onClick={() => setShopOpen((v) => !v)}
-            title="Arsenal & Perks Shop (B)"
+            title="Arsenal, Base & Cosmetics (B)"
           >
             <ShoppingBag size={14} />
             <span>Arsenal [B]</span>
@@ -607,7 +749,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
           <div className="zs-boss-head tabular">
             <span>ARMORED JUGGERNAUT BOSS</span>
             <span>
-              {boss.hp} / {boss.mhp} HP
+              {boss.hp.toLocaleString('en-US')} / {boss.mhp.toLocaleString('en-US')} HP
             </span>
           </div>
           <div className="zs-boss-track">
@@ -635,7 +777,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                     {p.name}
                   </span>
                   <span className="tabular" style={{ color: p.downed ? '#FCA5A5' : '#4ADE80' }}>
-                    {p.dead ? 'DEAD' : p.downed ? `BLEED ${Math.ceil(p.bleed)}s` : `$${p.cash}`}
+                    {p.dead ? 'DEAD' : p.downed ? `BLEED ${Math.ceil(p.bleed)}s` : formatCash(p.cash)}
                   </span>
                 </div>
                 <div className="zs-hp-track">
@@ -653,191 +795,418 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
         </div>
       )}
 
-      {/* Arsenal, Perks & Fortifications Shop Drawer */}
+      {/* 3-Tab Arsenal, Base & Cosmetics Drawer */}
       {shopOpen && selfP && (
         <div className="zs-shop-drawer">
           <div className="zs-shop-title tabular">
-            <span>ARSENAL &amp; BASE (${selfP.cash})</span>
+            <span>FORGE ARMORY ({formatCash(selfP.cash)})</span>
             <button className="zs-icon-btn" style={{ padding: '4px 6px' }} onClick={() => setShopOpen(false)}>
               <X size={14} />
             </button>
           </div>
 
-          <div className="zs-shop-item">
-            <div className="zs-shop-row">
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 800 }}>Field Supplies</div>
-                <div style={{ fontSize: 11, color: '#94A3B8' }}>Medkit, Max Ammo &amp; Frags ({selfP.frags}/{MAX_FRAGS})</div>
-              </div>
-            </div>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-              <button
-                className="zs-shop-btn"
-                disabled={selfP.cash < MED_COST || selfP.hp >= selfP.maxHp || selfP.downed}
-                onClick={() => dispatchAction('buy_med')}
-              >
-                Heal ${MED_COST}
-              </button>
-              <button
-                className="zs-shop-btn amber"
-                disabled={selfP.cash < AMMO_COST || selfP.downed}
-                onClick={() => dispatchAction('buy_ammo')}
-              >
-                Ammo ${AMMO_COST}
-              </button>
-              <button
-                className="zs-shop-btn amber"
-                disabled={selfP.cash < FRAG_COST || selfP.frags >= MAX_FRAGS || selfP.downed}
-                onClick={() => dispatchAction('buy_frags')}
-              >
-                Frags ${FRAG_COST}
-              </button>
-              <button
-                className="zs-shop-btn"
-                disabled={selfP.cash < MINE_COST || selfP.mines >= MAX_MINES || selfP.downed}
-                onClick={() => dispatchAction('buy_mines')}
-              >
-                Mines ${MINE_COST}
-              </button>
-            </div>
+          <div className="zs-tab-bar">
+            <button
+              className={`zs-tab-btn ${shopTab === 'weapons' ? 'active' : ''}`}
+              onClick={() => setShopTab('weapons')}
+            >
+              Weapons (Mk 20)
+            </button>
+            <button
+              className={`zs-tab-btn ${shopTab === 'base' ? 'active' : ''}`}
+              onClick={() => setShopTab('base')}
+            >
+              Base &amp; Perks
+            </button>
+            <button
+              className={`zs-tab-btn ${shopTab === 'cosmetics' ? 'active' : ''}`}
+              onClick={() => setShopTab('cosmetics')}
+            >
+              Cosmetics
+            </button>
           </div>
 
-          {/* Mystery Box & Perimeter Airstrike */}
-          <div className="zs-shop-item">
-            <div style={{ fontSize: 12, fontWeight: 800, color: '#FACC15' }}>Tactical Support &amp; Mystery Box</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="zs-shop-row">
-                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Mystery Box (Random Gun / Mk Up)</span>
-                <button
-                  className="zs-shop-btn amber"
-                  disabled={selfP.cash < MYSTERY_BOX_COST || selfP.downed}
-                  onClick={() => dispatchAction('mystery_box')}
-                >
-                  Roll ${MYSTERY_BOX_COST}
-                </button>
-              </div>
-              <div className="zs-shop-row">
-                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Perimeter Airstrike (6 Bombs)</span>
-                <button
-                  className="zs-shop-btn amber"
-                  disabled={selfP.cash < AIRSTRIKE_COST || selfP.downed}
-                  onClick={() => dispatchAction('call_airstrike')}
-                >
-                  Strike ${AIRSTRIKE_COST}
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Perks & Base Gate Fortification */}
-          <div className="zs-shop-item">
-            <div style={{ fontSize: 12, fontWeight: 800, color: '#38BDF8' }}>Perks &amp; Base Fortifications</div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="zs-shop-row">
-                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Juggernog (+60 Max HP)</span>
-                {selfP.perkJugg ? (
-                  <span style={{ fontSize: 10, fontWeight: 800, color: '#34D399' }}>ACTIVE</span>
-                ) : (
-                  <button
-                    className="zs-shop-btn"
-                    disabled={selfP.cash < JUGG_PERK_COST || selfP.downed}
-                    onClick={() => dispatchAction('buy_perk_jugg')}
-                  >
-                    Buy ${JUGG_PERK_COST}
-                  </button>
-                )}
-              </div>
-
-              <div className="zs-shop-row">
-                <span style={{ fontSize: 11, color: '#CBD5E1' }}>Speed Cola (+35% Reload &amp; Move)</span>
-                {selfP.perkSpeed ? (
-                  <span style={{ fontSize: 10, fontWeight: 800, color: '#34D399' }}>ACTIVE</span>
-                ) : (
-                  <button
-                    className="zs-shop-btn"
-                    disabled={selfP.cash < SPEED_PERK_COST || selfP.downed}
-                    onClick={() => dispatchAction('buy_perk_speed')}
-                  >
-                    Buy ${SPEED_PERK_COST}
-                  </button>
-                )}
-              </div>
-
-              <div className="zs-shop-row">
-                <span style={{ fontSize: 11, color: '#CBD5E1' }}>
-                  {hudSnap?.gateTier === 3
-                    ? 'Gates: Tier 3 Plasma Laser'
-                    : hudSnap?.gateTier === 2
-                      ? 'Upgrade Gates → Plasma Laser'
-                      : 'Upgrade Gates → Steel (+45% HP)'}
-                </span>
-                {hudSnap && hudSnap.gateTier >= 3 ? (
-                  <span style={{ fontSize: 10, fontWeight: 800, color: '#38BDF8' }}>MAX TIER</span>
-                ) : (
-                  <button
-                    className="zs-shop-btn amber"
-                    disabled={selfP.cash < nextGateCost || selfP.downed}
-                    onClick={() => dispatchAction('upgrade_gates')}
-                  >
-                    Fortify ${nextGateCost}
-                  </button>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {WEAPON_ORDER.map((wid) => {
-            const def = WEAPON_DEFS[wid];
-            const owned = selfP.owned.includes(wid);
-            const lvl = selfP.lvls[wid] || 1;
-            const upgCost = getWeaponUpgradeCost(wid, lvl);
-            const equipped = selfP.weap === wid;
-
-            return (
-              <div key={wid} className="zs-shop-item">
+          {shopTab === 'weapons' && (
+            <>
+              <div className="zs-shop-item">
                 <div className="zs-shop-row">
                   <div>
-                    <div style={{ fontSize: 13, fontWeight: 800, color: def.color }}>
-                      [{def.slot}] {def.name} {owned ? `• Mk ${lvl}` : ''}
+                    <div style={{ fontSize: 12, fontWeight: 800 }}>Field Supplies &amp; Squad Support</div>
+                    <div style={{ fontSize: 11, color: '#94A3B8' }}>
+                      Frags {selfP.frags}/{MAX_FRAGS} • Mines {selfP.mines}/{MAX_MINES}
                     </div>
-                    <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>{def.desc}</div>
                   </div>
                 </div>
-                <div className="zs-shop-row" style={{ marginTop: 2 }}>
-                  {!owned ? (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    className="zs-shop-btn"
+                    disabled={selfP.cash < MED_COST || selfP.hp >= selfP.maxHp || selfP.downed}
+                    onClick={() => dispatchAction('buy_med')}
+                  >
+                    Heal ${MED_COST}
+                  </button>
+                  <button
+                    className="zs-shop-btn amber"
+                    disabled={selfP.cash < AMMO_COST || selfP.downed}
+                    onClick={() => dispatchAction('buy_ammo')}
+                  >
+                    Ammo ${AMMO_COST}
+                  </button>
+                  <button
+                    className="zs-shop-btn amber"
+                    disabled={selfP.cash < FRAG_COST || selfP.frags >= MAX_FRAGS || selfP.downed}
+                    onClick={() => dispatchAction('buy_frags')}
+                  >
+                    Frags ${FRAG_COST}
+                  </button>
+                  <button
+                    className="zs-shop-btn"
+                    disabled={selfP.cash < MINE_COST || selfP.mines >= MAX_MINES || selfP.downed}
+                    onClick={() => dispatchAction('buy_mines')}
+                  >
+                    Mines ${MINE_COST}
+                  </button>
+                  {hudSnap && hudSnap.players.length > 1 && (
                     <button
-                      className="zs-shop-btn amber"
-                      disabled={selfP.cash < def.cost || selfP.downed}
-                      onClick={() => dispatchAction('buy_weapon', wid)}
+                      className="zs-shop-btn"
+                      disabled={selfP.cash < SHARE_CASH_AMOUNT || selfP.downed}
+                      onClick={() => dispatchAction('share_cash')}
+                      title="Split $250 among your living squadmates"
                     >
-                      Buy ${def.cost}
+                      Share ${SHARE_CASH_AMOUNT}
                     </button>
-                  ) : (
-                    <>
-                      <button
-                        className="zs-shop-btn"
-                        disabled={equipped}
-                        onClick={() => dispatchAction('switch_weapon', wid)}
-                      >
-                        {equipped ? 'Equipped' : 'Equip'}
-                      </button>
-                      {lvl < 3 ? (
-                        <button
-                          className="zs-shop-btn amber"
-                          disabled={selfP.cash < upgCost || selfP.downed}
-                          onClick={() => dispatchAction('upgrade_weapon', wid)}
-                        >
-                          Upgrade Mk {lvl + 1} (${upgCost})
-                        </button>
-                      ) : (
-                        <span style={{ fontSize: 11, fontWeight: 800, color: '#34D399' }}>MAX TIER</span>
-                      )}
-                    </>
                   )}
                 </div>
               </div>
-            );
-          })}
+
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#FACC15' }}>Mystery Box &amp; Airstrike</div>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div className="zs-shop-row">
+                    <span style={{ fontSize: 11, color: '#CBD5E1' }}>Mystery Box (Random Gun / Mk Up)</span>
+                    <button
+                      className="zs-shop-btn amber"
+                      disabled={selfP.cash < MYSTERY_BOX_COST || selfP.downed}
+                      onClick={() => dispatchAction('mystery_box')}
+                    >
+                      Roll ${MYSTERY_BOX_COST}
+                    </button>
+                  </div>
+                  <div className="zs-shop-row">
+                    <span style={{ fontSize: 11, color: '#CBD5E1' }}>Perimeter Airstrike (6 Bombs)</span>
+                    <button
+                      className="zs-shop-btn amber"
+                      disabled={selfP.cash < AIRSTRIKE_COST || selfP.downed}
+                      onClick={() => dispatchAction('call_airstrike')}
+                    >
+                      Strike ${AIRSTRIKE_COST}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {WEAPON_ORDER.map((wid) => {
+                const def = WEAPON_DEFS[wid];
+                const owned = selfP.owned.includes(wid);
+                const lvl = selfP.lvls[wid] || 1;
+                const upgCost = getWeaponUpgradeCost(wid, lvl);
+                const equipped = selfP.weap === wid;
+                const dmgNow = getWeaponDamage(wid, lvl);
+                const badgeCol = getTierBadgeColor(lvl);
+
+                return (
+                  <div key={wid} className="zs-shop-item">
+                    <div className="zs-shop-row">
+                      <div>
+                        <div style={{ fontSize: 13, fontWeight: 800, color: def.color, display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <span>[{def.slot}] {def.name}</span>
+                          {owned && (
+                            <span className="zs-tier-pill tabular" style={{ borderColor: badgeCol, color: badgeCol }}>
+                              MK {lvl}/{MAX_UPGRADE_TIER}
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>
+                          {owned ? `DMG ${dmgNow.toLocaleString('en-US')} • ` : ''}
+                          {def.desc}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="zs-shop-row" style={{ marginTop: 2 }}>
+                      {!owned ? (
+                        <button
+                          className="zs-shop-btn amber"
+                          disabled={selfP.cash < def.cost || selfP.downed}
+                          onClick={() => dispatchAction('buy_weapon', wid)}
+                        >
+                          Buy {formatCash(def.cost)}
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            className="zs-shop-btn"
+                            disabled={equipped}
+                            onClick={() => dispatchAction('switch_weapon', wid)}
+                          >
+                            {equipped ? 'Equipped' : 'Equip'}
+                          </button>
+                          {lvl < MAX_UPGRADE_TIER ? (
+                            <button
+                              className="zs-shop-btn amber tabular"
+                              disabled={selfP.cash < upgCost || selfP.downed}
+                              onClick={() => dispatchAction('upgrade_weapon', wid)}
+                            >
+                              Upgrade Mk {lvl + 1} ({formatCash(upgCost)})
+                            </button>
+                          ) : (
+                            <span style={{ fontSize: 11, fontWeight: 800, color: '#FACC15' }}>OMEGA MK 20</span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </>
+          )}
+
+          {shopTab === 'base' && (
+            <>
+              {/* Expandable Arena & Compound Perimeter */}
+              <div className="zs-shop-item">
+                <div className="zs-shop-row">
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#2EE6A6', display: 'flex', alignItems: 'center', gap: 5 }}>
+                    <Expand size={13} />
+                    <span>Expand Arena Perimeter</span>
+                  </div>
+                  <span
+                    className="zs-tier-pill tabular"
+                    style={{ borderColor: getTierBadgeColor(areaLevel), color: getTierBadgeColor(areaLevel) }}
+                  >
+                    LV {areaLevel}/{MAX_UPGRADE_TIER}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: '#94A3B8' }}>
+                  Current Arena: <strong>{hudSnap?.arenaW ?? ARENA_W}×{hudSnap?.arenaH ?? ARENA_H}</strong> •{' '}
+                  {hudSnap?.turrets.length ?? 4} Watchtower Pads (Lv 3 → 6 Pads, Lv 6 → 8 Pads!)
+                </div>
+                {areaLevel < MAX_UPGRADE_TIER ? (
+                  <button
+                    className="zs-shop-btn amber tabular"
+                    style={{ alignSelf: 'flex-start' }}
+                    disabled={selfP.cash < nextAreaCost || selfP.downed}
+                    onClick={() => dispatchAction('expand_area')}
+                  >
+                    Expand Sector Lv {areaLevel + 1} ({formatCash(nextAreaCost)})
+                  </button>
+                ) : (
+                  <span style={{ fontSize: 11, fontWeight: 800, color: '#FACC15' }}>MAX FORTRESS SCALE</span>
+                )}
+              </div>
+
+              {/* Gate Fortifications (Lv 1..20) & Turret Targeting */}
+              <div className="zs-shop-item">
+                <div className="zs-shop-row">
+                  <div style={{ fontSize: 12, fontWeight: 800, color: '#38BDF8' }}>Base Gates &amp; Watchtowers</div>
+                  <span
+                    className="zs-tier-pill tabular"
+                    style={{ borderColor: getTierBadgeColor(gateTier), color: getTierBadgeColor(gateTier) }}
+                  >
+                    TIER {gateTier}/{MAX_UPGRADE_TIER}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: '#94A3B8' }}>
+                  {getGateTierName(gateTier)} {gateTier >= 3 ? '• Auto-Regen + Shock Thorns Active!' : '• Tier 3+ unlocks Regen & Thorns'}
+                </div>
+                <div className="zs-shop-row">
+                  {gateTier < MAX_UPGRADE_TIER ? (
+                    <button
+                      className="zs-shop-btn amber tabular"
+                      disabled={selfP.cash < nextGateCost || selfP.downed}
+                      onClick={() => dispatchAction('upgrade_gates')}
+                    >
+                      Fortify Tier {gateTier + 1} ({formatCash(nextGateCost)})
+                    </button>
+                  ) : (
+                    <span style={{ fontSize: 11, fontWeight: 800, color: '#FACC15' }}>OMEGA BARRIER</span>
+                  )}
+                  <button
+                    className="zs-shop-btn"
+                    onClick={() => dispatchAction('cycle_turret_target')}
+                    title="Switch targeting priority for all Elevated Watchtowers"
+                  >
+                    Towers: {(hudSnap?.turretTargetMode ?? 'nearest').toUpperCase()}
+                  </button>
+                </div>
+              </div>
+
+              {/* 4 Repeatable 20-Tier Operator Perks */}
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#FACC15', display: 'flex', alignItems: 'center', gap: 5 }}>
+                  <Sparkles size={13} />
+                  <span>Operator Perks (Lv 0 → 20)</span>
+                </div>
+
+                <div className="zs-perk-list">
+                  <div className="zs-shop-row">
+                    <div>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#FB7185' }}>
+                        Juggernog Armor <span className="tabular">Lv {selfP.perkJugg}/20</span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#94A3B8' }}>+35 Max HP &amp; Full Heal ({selfP.maxHp} HP)</div>
+                    </div>
+                    {selfP.perkJugg >= MAX_UPGRADE_TIER ? (
+                      <span style={{ fontSize: 10, fontWeight: 800, color: '#FACC15' }}>MAX</span>
+                    ) : (
+                      <button
+                        className="zs-shop-btn tabular"
+                        disabled={selfP.cash < juggCost || selfP.downed}
+                        onClick={() => dispatchAction('buy_perk_jugg')}
+                      >
+                        {formatCash(juggCost)}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="zs-shop-row">
+                    <div>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#38BDF8' }}>
+                        Speed Cola <span className="tabular">Lv {selfP.perkSpeed}/20</span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#94A3B8' }}>Faster Move, Reload &amp; Dodge Roll</div>
+                    </div>
+                    {selfP.perkSpeed >= MAX_UPGRADE_TIER ? (
+                      <span style={{ fontSize: 10, fontWeight: 800, color: '#FACC15' }}>MAX</span>
+                    ) : (
+                      <button
+                        className="zs-shop-btn tabular"
+                        disabled={selfP.cash < speedCost || selfP.downed}
+                        onClick={() => dispatchAction('buy_perk_speed')}
+                      >
+                        {formatCash(speedCost)}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="zs-shop-row">
+                    <div>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#FACC15' }}>
+                        Precision Optics <span className="tabular">Lv {selfP.perkCrit}/20</span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#94A3B8' }}>
+                        {Math.min(88, 8 + selfP.perkCrit * 4)}% Chance for 2.2x CRIT Hits
+                      </div>
+                    </div>
+                    {selfP.perkCrit >= MAX_UPGRADE_TIER ? (
+                      <span style={{ fontSize: 10, fontWeight: 800, color: '#FACC15' }}>MAX</span>
+                    ) : (
+                      <button
+                        className="zs-shop-btn tabular"
+                        disabled={selfP.cash < critCost || selfP.downed}
+                        onClick={() => dispatchAction('buy_perk_crit')}
+                      >
+                        {formatCash(critCost)}
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="zs-shop-row">
+                    <div>
+                      <div style={{ fontSize: 11.5, fontWeight: 700, color: '#4ADE80' }}>
+                        Cash Greed &amp; Magnet <span className="tabular">Lv {selfP.perkGreed}/20</span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: '#94A3B8' }}>
+                        +{selfP.perkGreed * 15}% Cash Earned &amp; Wider Loot Pull
+                      </div>
+                    </div>
+                    {selfP.perkGreed >= MAX_UPGRADE_TIER ? (
+                      <span style={{ fontSize: 10, fontWeight: 800, color: '#FACC15' }}>MAX</span>
+                    ) : (
+                      <button
+                        className="zs-shop-btn tabular"
+                        disabled={selfP.cash < greedCost || selfP.downed}
+                        onClick={() => dispatchAction('buy_perk_greed')}
+                      >
+                        {formatCash(greedCost)}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {shopTab === 'cosmetics' && (
+            <>
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#F8FAFC' }}>Operator Armor Skin</div>
+                <div className="zs-cos-grid">
+                  {SKIN_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      className={`zs-cos-chip ${cosmetics.skin === opt.id ? 'active' : ''}`}
+                      onClick={() => updateCosmeticField('skin', opt.id)}
+                    >
+                      <span className="zs-swatch" style={{ background: opt.swatch, borderColor: opt.accent }} />
+                      <span>{opt.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#F8FAFC' }}>Headgear &amp; Visor</div>
+                <div className="zs-cos-grid">
+                  {HAT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      className={`zs-cos-chip ${cosmetics.hat === opt.id ? 'active' : ''}`}
+                      onClick={() => updateCosmeticField('hat', opt.id)}
+                    >
+                      <span className="zs-swatch" style={{ background: opt.swatch, borderColor: opt.accent }} />
+                      <span>{opt.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#F8FAFC' }}>Weapon &amp; Tracer Finish</div>
+                <div className="zs-cos-grid">
+                  {TRACER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      className={`zs-cos-chip ${cosmetics.tracer === opt.id ? 'active' : ''}`}
+                      onClick={() => updateCosmeticField('tracer', opt.id)}
+                    >
+                      <span className="zs-swatch" style={{ background: opt.swatch, borderColor: opt.accent }} />
+                      <span>{opt.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="zs-shop-item">
+                <div style={{ fontSize: 12, fontWeight: 800, color: '#F8FAFC' }}>Movement Trail &amp; Aura</div>
+                <div className="zs-cos-grid">
+                  {AURA_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      className={`zs-cos-chip ${cosmetics.aura === opt.id ? 'active' : ''}`}
+                      onClick={() => updateCosmeticField('aura', opt.id)}
+                    >
+                      <span className="zs-swatch" style={{ background: opt.swatch, borderColor: opt.accent }} />
+                      <span>{opt.name}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ fontSize: 11, color: '#94A3B8', textAlign: 'center' }}>
+                Cosmetics save automatically &amp; sync live to all friends on Wi-Fi!
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -849,15 +1218,25 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
               const def = WEAPON_DEFS[wid];
               const owned = selfP.owned.includes(wid);
               const active = selfP.weap === wid;
+              const lvl = selfP.lvls[wid] || 1;
               return (
                 <button
                   key={wid}
                   className={`zs-weap-slot ${active ? 'active' : ''} ${!owned ? 'locked' : ''}`}
-                  onClick={() => (owned ? dispatchAction('switch_weapon', wid) : setShopOpen(true))}
+                  onClick={() => {
+                    if (owned) {
+                      dispatchAction('switch_weapon', wid);
+                    } else {
+                      setShopOpen(true);
+                      setShopTab('weapons');
+                    }
+                  }}
                 >
                   <div className="zs-weap-key">[{def.slot}]</div>
                   <div className="zs-weap-name">{def.shortName}</div>
-                  <div className="zs-weap-meta">{owned ? `Mk ${selfP.lvls[wid] || 1}` : `$${def.cost}`}</div>
+                  <div className="zs-weap-meta" style={owned ? { color: getTierBadgeColor(lvl) } : undefined}>
+                    {owned ? `Mk ${lvl}` : formatCash(def.cost)}
+                  </div>
                 </button>
               );
             })}
@@ -902,11 +1281,11 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
             </div>
             <div style={{ fontSize: 13, lineHeight: 1.65, color: '#CBD5E1' }}>
               <div><strong>WASD / Arrows:</strong> Move &nbsp;|&nbsp; <strong>LMB:</strong> Shoot &nbsp;|&nbsp; <strong>G / Right-Click:</strong> Frag OVER Walls &nbsp;|&nbsp; <strong>F:</strong> Shock Mine</div>
-              <div><strong>1 – 6:</strong> Switch Weapons (incl. Vulcan Minigun) &nbsp;|&nbsp; <strong>R:</strong> Reload &nbsp;|&nbsp; <strong>Space / Shift:</strong> Dodge Roll</div>
-              <div><strong>B:</strong> Open Arsenal Shop (Weapons, Mystery Box, Airstrike, Juggernog HP, Speed Cola, Steel/Laser Gates)</div>
-              <div><strong>Hold E:</strong> Revive downed allies (+$80), Repair gates (+$12), Build/Upgrade <strong>Elevated Watchtowers</strong> (shoot OVER walls!), or use Med/Ammo.</div>
+              <div><strong>1 – 6:</strong> Switch Weapons &nbsp;|&nbsp; <strong>R:</strong> Reload &nbsp;|&nbsp; <strong>Space / Shift:</strong> Dodge Roll &nbsp;|&nbsp; <strong>Mouse Wheel / Z:</strong> Zoom &amp; Follow</div>
+              <div><strong>B:</strong> Arsenal &amp; 20-Tier Upgrades &nbsp;|&nbsp; <strong>C:</strong> Operator Cosmetics (Skins, Hats, Tracers, Auras) &nbsp;|&nbsp; <strong>M:</strong> Minimap Radar</div>
+              <div><strong>Hold E:</strong> Revive allies (+$100), Repair gates, Build/Upgrade <strong>Elevated Watchtowers (Mk 1 → Mk 20)</strong>, or Med/Ammo.</div>
               <div style={{ marginTop: 8, color: '#FDE68A' }}>
-                <strong>Pro Tip:</strong> Upgrade Corner Watchtowers to Mk II (Piercing) and Mk III (Inferno AoE Mortar), and grab dropped Supply Crates (Max Ammo, 2X Cash, Insta-Kill, Nuke)!
+                <strong>Prestige Scaling:</strong> Weapons, Towers, Gates, Perks, and <strong>Arena Sector Area</strong> all scale up to <strong>Tier 20</strong> — expanding to Lv 3 &amp; Lv 6 unlocks up to <strong>8 Watchtowers</strong>, while Tiers 12–20 are ultra-high-cost prestige milestones!
               </div>
             </div>
           </div>
@@ -929,7 +1308,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                 {hudSnap.phase === 'victory' ? 'EXTRACTION COMPLETE' : 'COMPOUND OVERRUN'}
               </div>
               <div style={{ fontSize: 13, color: '#94A3B8', marginTop: 4 }}>
-                Reached Wave {hudSnap.wave} • Survived {formatTime(hudSnap.elapsed)} • {hudSnap.mode} ({hudSnap.difficulty})
+                Reached Wave {hudSnap.wave} • Sector Lv {areaLevel} • Survived {formatTime(hudSnap.elapsed)} • {hudSnap.mode}
               </div>
             </div>
 
@@ -952,7 +1331,7 @@ export const ZombieSiegeStage: React.FC<BuiltInGameProps> = ({
                       </td>
                       <td className="tabular">{p.kills}</td>
                       <td className="tabular">{p.revives}</td>
-                      <td className="tabular" style={{ color: '#4ADE80' }}>${p.cash}</td>
+                      <td className="tabular" style={{ color: '#4ADE80' }}>{formatCash(p.cash)}</td>
                     </tr>
                   ))}
               </tbody>

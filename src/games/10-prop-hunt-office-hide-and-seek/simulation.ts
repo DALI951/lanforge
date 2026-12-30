@@ -135,105 +135,143 @@ export class PropHuntSimulation {
 
   public syncRoster(lobbyPlayers: LobbyPlayer[]): void {
     const existing = new Map(this.players.map((p) => [p.id, p]));
+    const incomingById = new Map(lobbyPlayers.map((lp) => [lp.id, lp]));
     const next: SimPlayer[] = [];
+    const seen = new Set<string>();
 
-    for (const lp of lobbyPlayers) {
-      const prev = existing.get(lp.id);
-      if (prev) {
+    // 1. Retain & update ALL existing match participants (NEVER drop disconnected players — preserve role, prop, locked, HP, score, stats!)
+    for (const prev of this.players) {
+      if (prev.id.startsWith('ph-bot-')) continue;
+      seen.add(prev.id);
+      const lp = incomingById.get(prev.id);
+      const wasDisc = Boolean(prev.disconnected);
+      if (lp) {
+        const nowDisc = Boolean(lp.disconnected);
         prev.name = lp.name;
         prev.color = lp.avatarColor;
         prev.badge = lp.avatarBadge;
         prev.isBot = lp.isBot;
         prev.isHost = lp.isHost;
-        next.push(prev);
+        prev.disconnected = nowDisc;
+        if (nowDisc) {
+          this.inputs.delete(prev.id);
+          this.lastActionSeq.set(prev.id, 0);
+          prev.vx = 0;
+          prev.vy = 0;
+        } else if (wasDisc && !nowDisc) {
+          // Rejoined! Reset lastActionSeq so restarted client actionSeq (1, 2, ...) works immediately
+          this.lastActionSeq.set(prev.id, 0);
+          this.inputs.delete(prev.id);
+        }
       } else {
-        const spawn = this.map.hiderSpawns[next.length % Math.max(1, this.map.hiderSpawns.length)] ?? { x: 200, y: 200 };
-        const joiningMidHunt = this.phase === 'hunt' || this.phase === 'round_end';
-        const defaultPropId =
-          this.config.mode === 'Tiny Props Only'
-            ? getDefaultTinyPropForMap(this.config.mapName)
-            : getDefaultSmallPropForMap(this.config.mapName);
-        const defaultProp = getPropDef(defaultPropId);
-        next.push({
-          id: lp.id,
-          name: lp.name,
-          color: lp.avatarColor,
-          badge: lp.avatarBadge,
-          isBot: lp.isBot,
-          isHost: lp.isHost,
-          role: joiningMidHunt ? 'spectator' : 'hider',
-          originalRole: joiningMidHunt ? 'spectator' : 'hider',
-          x: spawn.x,
-          y: spawn.y,
-          vx: 0,
-          vy: 0,
-          angle: 0,
-          propDefId: defaultPropId,
-          propAngle: 0,
-          locked: false,
-          hp: defaultProp.hp,
-          maxHp: defaultProp.hp,
-          score: 0,
-          alive: !joiningMidHunt,
-          spottedTimer: 0,
-          tauntCooldown: 0,
-          autoTauntTimer: AUTO_TAUNT_INTERVAL,
-          fireCooldown: 0,
-          radarCooldown: 0,
-          morphCooldown: 0,
-          stunTimer: 0,
-          hitFlash: 0,
-          morphFlash: 0,
-          respawnTimer: 0,
-          timesSeeker: 0,
-          roundStats: emptyStats()
-        });
+        prev.disconnected = true;
+        this.inputs.delete(prev.id);
+        this.lastActionSeq.set(prev.id, 0);
+        prev.vx = 0;
+        prev.vy = 0;
       }
+      next.push(prev);
     }
 
-    // Auto-fill AI bots in Solo AI Practice OR when room only has 1 participant so game is always fun!
-    const needBots = this.config.mode === 'Solo AI Practice' ? Math.max(0, 6 - next.length) : next.length < 2 ? 5 : 0;
-    for (let i = 0; i < needBots; i++) {
-      const botId = `ph-bot-${i + 1}`;
-      const prev = existing.get(botId);
-      if (prev) {
-        next.push(prev);
-      } else {
-        const meta = BOT_NAMES[i % BOT_NAMES.length];
-        next.push({
-          id: botId,
-          name: `${meta.name} (AI)`,
-          color: meta.color,
-          badge: meta.badge,
-          isBot: true,
-          isHost: false,
-          role: 'hider',
-          originalRole: 'hider',
-          x: 200,
-          y: 200,
-          vx: 0,
-          vy: 0,
-          angle: 0,
-          propDefId: getDefaultSmallPropForMap(this.config.mapName),
-          propAngle: 0,
-          locked: false,
-          hp: 70,
-          maxHp: 70,
-          score: 0,
-          alive: true,
-          spottedTimer: 0,
-          tauntCooldown: 0,
-          autoTauntTimer: AUTO_TAUNT_INTERVAL,
-          fireCooldown: 0,
-          radarCooldown: 0,
-          morphCooldown: 0,
-          stunTimer: 0,
-          hitFlash: 0,
-          morphFlash: 0,
-          respawnTimer: 0,
-          timesSeeker: 0,
-          roundStats: emptyStats()
-        });
+    // 2. Add any brand-new lobby players
+    for (const lp of lobbyPlayers) {
+      if (seen.has(lp.id)) continue;
+      seen.add(lp.id);
+      const spawn = this.map.hiderSpawns[next.length % Math.max(1, this.map.hiderSpawns.length)] ?? { x: 200, y: 200 };
+      const joiningMidHunt = this.phase === 'hunt' || this.phase === 'round_end';
+      const defaultPropId =
+        this.config.mode === 'Tiny Props Only'
+          ? getDefaultTinyPropForMap(this.config.mapName)
+          : getDefaultSmallPropForMap(this.config.mapName);
+      const defaultProp = getPropDef(defaultPropId);
+      next.push({
+        id: lp.id,
+        name: lp.name,
+        color: lp.avatarColor,
+        badge: lp.avatarBadge,
+        isBot: lp.isBot,
+        isHost: lp.isHost,
+        disconnected: Boolean(lp.disconnected),
+        role: joiningMidHunt ? 'spectator' : 'hider',
+        originalRole: joiningMidHunt ? 'spectator' : 'hider',
+        x: spawn.x,
+        y: spawn.y,
+        vx: 0,
+        vy: 0,
+        angle: 0,
+        propDefId: defaultPropId,
+        propAngle: 0,
+        locked: false,
+        hp: defaultProp.hp,
+        maxHp: defaultProp.hp,
+        score: 0,
+        alive: !joiningMidHunt,
+        spottedTimer: 0,
+        tauntCooldown: 0,
+        autoTauntTimer: AUTO_TAUNT_INTERVAL,
+        fireCooldown: 0,
+        radarCooldown: 0,
+        morphCooldown: 0,
+        stunTimer: 0,
+        hitFlash: 0,
+        morphFlash: 0,
+        respawnTimer: 0,
+        timesSeeker: 0,
+        roundStats: emptyStats()
+      });
+    }
+
+    // 3. Keep existing ph-bot-* bots or auto-fill AI bots in Solo AI Practice / 1-player rooms
+    const existingBots = this.players.filter((p) => p.id.startsWith('ph-bot-'));
+    if (existingBots.length > 0 && this.roundNumber > 0) {
+      for (const bot of existingBots) {
+        if (next.length < 10) next.push(bot);
+      }
+    } else {
+      const needBots = this.config.mode === 'Solo AI Practice' ? Math.max(0, 6 - next.length) : next.length < 2 ? 5 : 0;
+      for (let i = 0; i < needBots; i++) {
+        const botId = `ph-bot-${i + 1}`;
+        const prev = existing.get(botId);
+        if (prev) {
+          next.push(prev);
+        } else {
+          const meta = BOT_NAMES[i % BOT_NAMES.length];
+          next.push({
+            id: botId,
+            name: `${meta.name} (AI)`,
+            color: meta.color,
+            badge: meta.badge,
+            isBot: true,
+            isHost: false,
+            disconnected: false,
+            role: 'hider',
+            originalRole: 'hider',
+            x: 200,
+            y: 200,
+            vx: 0,
+            vy: 0,
+            angle: 0,
+            propDefId: getDefaultSmallPropForMap(this.config.mapName),
+            propAngle: 0,
+            locked: false,
+            hp: 70,
+            maxHp: 70,
+            score: 0,
+            alive: true,
+            spottedTimer: 0,
+            tauntCooldown: 0,
+            autoTauntTimer: AUTO_TAUNT_INTERVAL,
+            fireCooldown: 0,
+            radarCooldown: 0,
+            morphCooldown: 0,
+            stunTimer: 0,
+            hitFlash: 0,
+            morphFlash: 0,
+            respawnTimer: 0,
+            timesSeeker: 0,
+            roundStats: emptyStats()
+          });
+        }
       }
     }
 
@@ -267,9 +305,16 @@ export class PropHuntSimulation {
     this.phase = 'hide';
     this.phaseLeft = this.config.hideSeconds;
 
-    // Assign Seeker count automatically & rotate fairly
-    const seekerCount = Math.min(Math.max(1, computeSeekerCount(this.players.length)), Math.max(1, this.players.length - 1));
+    // Assign Seeker count automatically & rotate fairly (prefer connected players over disconnected ones)
+    const connectedCount = this.players.filter((p) => !p.disconnected).length;
+    const seekerCount = Math.min(
+      Math.max(1, computeSeekerCount(Math.max(2, connectedCount))),
+      Math.max(1, this.players.length - 1)
+    );
     const sorted = [...this.players].sort((a, b) => {
+      if (Boolean(a.disconnected) !== Boolean(b.disconnected)) {
+        return a.disconnected ? 1 : -1;
+      }
       if (this.preferHostRole === 'seeker') {
         if (a.isHost) return -1;
         if (b.isHost) return 1;
@@ -462,6 +507,12 @@ export class PropHuntSimulation {
 
       if (!p.alive || p.role === 'spectator') continue;
 
+      if (p.disconnected && !p.isBot) {
+        p.vx = 0;
+        p.vy = 0;
+        continue;
+      }
+
       if (p.stunTimer > 0) {
         p.stunTimer = Math.max(0, p.stunTimer - dt);
         p.vx = 0;
@@ -542,9 +593,11 @@ export class PropHuntSimulation {
         }
       }
 
-      // Discrete edge-triggered action handling
+      // Discrete edge-triggered action handling (supports session reset when rejoining client restarts actionSeq from 0)
       const prevSeq = this.lastActionSeq.get(p.id) ?? 0;
-      if (input.actionType && input.actionSeq > prevSeq) {
+      if (input.actionSeq === 0 && prevSeq > 0) {
+        this.lastActionSeq.set(p.id, 0);
+      } else if (input.actionType && input.actionSeq > 0 && (input.actionSeq > prevSeq || input.actionSeq < prevSeq)) {
         this.lastActionSeq.set(p.id, input.actionSeq);
         this.handleAction(p, input.actionType, input.targetPropUid ?? null, tinyOnly);
       }
@@ -568,21 +621,23 @@ export class PropHuntSimulation {
         }
       }
 
-      // Check victory conditions: all hiders caught OR all seekers disconnected!
+      // Check victory conditions: all hiders caught OR all active seekers disconnected!
       const aliveHiders = this.players.filter((p) => p.role === 'hider' && p.alive).length;
       if (aliveHiders === 0) {
         this.humanElimTimer = 0;
         this.finishRound('seekers', 'All hidden props were scanned and tagged!');
       } else {
         const activeSeekers = this.players.filter(
-          (p) => (p.role === 'seeker' && p.alive) || p.respawnTimer > 0
+          (p) => !p.disconnected && ((p.role === 'seeker' && p.alive) || p.respawnTimer > 0)
         ).length;
         if (activeSeekers === 0) {
           this.humanElimTimer = 0;
           this.finishRound('hiders', 'All Seekers disconnected — Hiders win by default!');
         } else {
-          // If all participating human players are permanently caught (not active & not respawning in Infection), wrap up cleanly
-          const roundHumans = this.players.filter((p) => !p.isBot && p.originalRole !== 'spectator');
+          // If all participating connected human players are permanently caught (not active & not respawning in Infection), wrap up cleanly
+          const roundHumans = this.players.filter(
+            (p) => !p.isBot && !p.disconnected && p.originalRole !== 'spectator'
+          );
           const activeHumans = roundHumans.filter(
             (p) => (p.alive && p.role !== 'spectator') || p.respawnTimer > 0
           );

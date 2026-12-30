@@ -1,4 +1,4 @@
-import type { SfxKey, WeaponId } from './types';
+import { computeExponentialCost, MAX_UPGRADE_TIER, type SfxKey, type WeaponId } from './types';
 
 export interface WeaponDef {
   id: WeaponId;
@@ -6,7 +6,7 @@ export interface WeaponDef {
   name: string;
   shortName: string;
   cost: number;
-  upgradeCost: number; // Mk II = upgradeCost, Mk III = upgradeCost * 1.6
+  upgradeCost: number; // Base cost for Mk 1 -> Mk 2; scales exponentially up to Mk 20!
   ammoCost: number;
   damage: number;
   fireRate: number; // shots per second
@@ -35,7 +35,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'M9 Tactical',
     shortName: 'Pistol',
     cost: 0,
-    upgradeCost: 240,
+    upgradeCost: 220,
     ammoCost: 0,
     damage: 30,
     fireRate: 4.8,
@@ -60,7 +60,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'Pump Shotgun',
     shortName: 'Shotgun',
     cost: 350,
-    upgradeCost: 420,
+    upgradeCost: 340,
     ammoCost: 70,
     damage: 24,
     fireRate: 1.4,
@@ -85,7 +85,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'Assault Rifle',
     shortName: 'AR-18',
     cost: 600,
-    upgradeCost: 550,
+    upgradeCost: 420,
     ammoCost: 90,
     damage: 31,
     fireRate: 9.5,
@@ -110,7 +110,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'Rail Piercer',
     shortName: 'Railgun',
     cost: 950,
-    upgradeCost: 750,
+    upgradeCost: 540,
     ammoCost: 120,
     damage: 160,
     fireRate: 1.2,
@@ -135,7 +135,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'Plasma Incinerator',
     shortName: 'Plasma',
     cost: 1200,
-    upgradeCost: 900,
+    upgradeCost: 620,
     ammoCost: 140,
     damage: 28,
     fireRate: 11.5,
@@ -160,7 +160,7 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
     name: 'Vulcan Minigun',
     shortName: 'Vulcan',
     cost: 1550,
-    upgradeCost: 1100,
+    upgradeCost: 720,
     ammoCost: 160,
     damage: 25,
     fireRate: 16.5,
@@ -183,15 +183,51 @@ export const WEAPON_DEFS: Record<WeaponId, WeaponDef> = {
 
 export function getWeaponDamage(id: WeaponId, level: number): number {
   const base = WEAPON_DEFS[id].damage;
-  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.36));
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  // Strong exponential power curve so high Mk tiers shred endless-wave Juggernauts
+  return Math.round(base * Math.pow(1.26, lvl - 1));
 }
 
 export function getWeaponMagSize(id: WeaponId, level: number): number {
   const base = WEAPON_DEFS[id].magSize;
-  return Math.round(base * (1 + (Math.max(1, level) - 1) * 0.22));
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return Math.round(base * (1 + (lvl - 1) * 0.16));
+}
+
+export function getWeaponMaxReserve(id: WeaponId, level: number): number {
+  const base = WEAPON_DEFS[id].maxReserve;
+  if (base < 0) return -1;
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return Math.round(base * (1 + (lvl - 1) * 0.15));
+}
+
+export function getWeaponFireRate(id: WeaponId, level: number): number {
+  const base = WEAPON_DEFS[id].fireRate;
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return base * (1 + Math.min(0.95, (lvl - 1) * 0.055));
+}
+
+export function getWeaponPierce(id: WeaponId, level: number): number {
+  const base = WEAPON_DEFS[id].pierce;
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return base + Math.floor((lvl - 1) / 3);
+}
+
+export function getWeaponPellets(id: WeaponId, level: number): number {
+  const def = WEAPON_DEFS[id];
+  if (def.pellets <= 1) return def.pellets;
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return Math.min(13, def.pellets + Math.floor((lvl - 1) / 4));
+}
+
+export function getWeaponAoeRadius(id: WeaponId, level: number): number {
+  const base = WEAPON_DEFS[id].aoeRadius;
+  if (base <= 0) return 0;
+  const lvl = Math.max(1, Math.min(MAX_UPGRADE_TIER, level));
+  return Math.round(base * (1 + Math.min(0.85, (lvl - 1) * 0.05)));
 }
 
 export function getWeaponUpgradeCost(id: WeaponId, currentLevel: number): number {
   const base = WEAPON_DEFS[id].upgradeCost;
-  return currentLevel <= 1 ? base : Math.round(base * 1.6);
+  return computeExponentialCost(base, Math.max(0, currentLevel - 1));
 }

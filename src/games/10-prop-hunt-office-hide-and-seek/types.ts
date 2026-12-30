@@ -121,6 +121,7 @@ export interface SimPlayer {
   badge: string;
   isBot: boolean;
   isHost: boolean;
+  disconnected?: boolean;
   role: PlayerRole;
   originalRole: PlayerRole;
   x: number;

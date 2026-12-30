@@ -135,6 +135,8 @@ export const CyberPaintballStage: React.FC<BuiltInGameProps> = ({
 }) => {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const roomRef = useRef(room);
+  roomRef.current = room;
   const simRef = useRef<CyberPaintballSim | null>(null);
   const rendererRef = useRef<CyberPaintballRenderer | null>(null);
   const audioRef = useRef<PaintballAudio | null>(null);
@@ -198,7 +200,7 @@ export const CyberPaintballStage: React.FC<BuiltInGameProps> = ({
     const renderer = new CyberPaintballRenderer();
     rendererRef.current = renderer;
 
-    const sim = room.isHost ? new CyberPaintballSim(room) : null;
+    const sim = room.isHost ? new CyberPaintballSim(roomRef.current) : null;
     simRef.current = sim;
 
     // Input state
@@ -450,7 +452,7 @@ export const CyberPaintballStage: React.FC<BuiltInGameProps> = ({
         // Broadcast 25Hz compact snapshot to LAN peers
         if (now - lastSnapSent >= SNAPSHOT_INTERVAL_MS) {
           lastSnapSent = now;
-          const hasRemoteHumans = room.players.some(
+          const hasRemoteHumans = roomRef.current.players.some(
             (p) => !p.isBot && p.id !== room.selfPlayerId
           );
           if (hasRemoteHumans) {
@@ -613,7 +615,15 @@ export const CyberPaintballStage: React.FC<BuiltInGameProps> = ({
       window.removeEventListener('blur', clearInputs);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [room]);
+  }, [
+    room.roomId,
+    room.mode,
+    room.isHost,
+    room.selfPlayerId,
+    room.settings?.scoreLimit,
+    room.settings?.respawnTime,
+    room.settings?.splatters
+  ]);
 
   const sortedPlayers = useMemo(() => {
     return [...hud.players].sort((a, b) => {

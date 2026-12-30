@@ -169,6 +169,7 @@ export interface CarState {
   badge: string;
   isBot: boolean;
   isLocal?: boolean;
+  disconnected?: boolean;
   gridSlot: number;
 
   // Spatial physics

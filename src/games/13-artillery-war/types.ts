@@ -66,6 +66,7 @@ export interface TankState {
   avatarColor: string;
   team: TeamId;
   isBot: boolean;
+  disconnected?: boolean;
   x: number;
   y: number;
   vx: number;
@@ -308,6 +309,9 @@ export type HostToClientPacket =
       phase: MatchPhase;
       turnTimer: number;
       opLog: TerrainOp[];
+      winnerLabel?: string;
+      winnerTeam?: TeamId | null;
+      standings?: StandingEntry[];
     }
   | {
       g: typeof GAME_TAG;

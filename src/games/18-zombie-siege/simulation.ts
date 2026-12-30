@@ -3,16 +3,8 @@ import { computeBotDecision } from './ai';
 import {
   AIRSTRIKE_COST,
   AMMO_COST,
-  ARENA_H,
-  ARENA_W,
-  COMPOUND_BOTTOM,
-  COMPOUND_LEFT,
-  COMPOUND_RIGHT,
-  COMPOUND_TOP,
+  DEFAULT_COSMETICS,
   FRAG_COST,
-  GATE_DEFS,
-  GATE_HALF_SPAN,
-  GATE_UPGRADE_COSTS,
   IN_DASH,
   IN_DOWN,
   IN_FIRE,
@@ -23,20 +15,27 @@ import {
   IN_RELOAD,
   IN_RIGHT,
   IN_UP,
-  JUGG_PERK_COST,
   MAX_FRAGS,
   MAX_MINES,
+  MAX_UPGRADE_TIER,
   MED_COST,
   MINE_COST,
   MYSTERY_BOX_COST,
-  OUTER_CORNERS,
-  SPEED_PERK_COST,
-  STATIONS,
-  TURRET_COSTS,
-  TURRET_PADS,
-  WALL_RECTS,
-  WALL_THICK,
+  SHARE_CASH_AMOUNT,
+  computeArenaLayout,
+  formatCash,
+  getAreaExpandCost,
+  getBaseArenaScale,
+  getGateTierName,
+  getGateUpgradeCost,
+  getPerkUpgradeCost,
+  getTracerColor,
+  getTurretUpgradeCost,
+  sanitizeCosmetics,
   segmentHitsWall,
+  type ArenaLayout,
+  type ArenaSizeId,
+  type ClientActionPacket,
   type DifficultyId,
   type FxEvent,
   type GateId,
@@ -44,41 +43,44 @@ import {
   type MatchPhase,
   type ModeId,
   type PickupKind,
+  type PlayerCosmetics,
   type PlayerInput,
   type ProjectileSnap,
+  type TurretTargetMode,
   type WeaponId,
   type ZombieKind
 } from './types';
 import {
   WEAPON_DEFS,
   WEAPON_ORDER,
+  getWeaponAoeRadius,
   getWeaponDamage,
+  getWeaponFireRate,
   getWeaponMagSize,
+  getWeaponMaxReserve,
+  getWeaponPellets,
+  getWeaponPierce,
   getWeaponUpgradeCost
 } from './weapons';
 
 const PLAYER_RADIUS = 17;
-const MAX_ZOMBIES_ALIVE = 135;
-const MAX_PROJECTILES = 200;
+const MAX_ZOMBIES_ALIVE = 140;
+const MAX_PROJECTILES = 220;
 const MAX_ACID_POOLS = 16;
-const MAX_PICKUPS = 12;
-const MAX_GRENADES = 18;
-const MAX_PLACED_MINES = 24;
+const MAX_PICKUPS = 14;
+const MAX_GRENADES = 20;
+const MAX_PLACED_MINES = 28;
 const BLEEDOUT_SECONDS = 25;
 const REVIVE_DURATION = 2.1;
 const REVIVE_RADIUS = 80;
-
-// Fast O(N) spatial hash grid for 120+ zombies
 const GRID_CELL = 64;
-const GRID_COLS = Math.ceil(ARENA_W / GRID_CELL);
-const GRID_ROWS = Math.ceil(ARENA_H / GRID_CELL);
-const GRID_TOTAL = GRID_COLS * GRID_ROWS;
 
 interface SimPlayer {
   id: string;
   name: string;
   color: string;
   isBot: boolean;
+  disconnected: boolean;
   x: number;
   y: number;
   vx: number;
@@ -99,8 +101,11 @@ interface SimPlayer {
   fragCd: number;
   mines: number;
   mineCd: number;
-  perkJugg: boolean;
-  perkSpeed: boolean;
+  perkJugg: number;
+  perkSpeed: number;
+  perkCrit: number;
+  perkGreed: number;
+  cos: PlayerCosmetics;
   weap: WeaponId;
   owned: Set<WeaponId>;
   lvls: Record<WeaponId, number>;
@@ -139,7 +144,6 @@ interface SimZombie {
   slamTele: number;
   slamCd: number;
   flashTimer: number;
-  // Anti-stuck watchdog state
   checkTimer: number;
   lastCheckX: number;
   lastCheckY: number;
@@ -169,7 +173,7 @@ interface SimGate {
 
 interface SimTurret {
   id: number;
-  level: number;
+  level: number; // 0..20
   x: number;
   y: number;
   aim: number;
@@ -187,7 +191,7 @@ interface SimProjectile {
   id: number;
   ownerId: string;
   fromZombie: boolean;
-  elevated: boolean; // true for Elevated Watchtower rounds (shoot OVER compound walls!)
+  elevated: boolean;
   kind: ProjectileSnap['kind'];
   x: number;
   y: number;
@@ -200,6 +204,7 @@ interface SimProjectile {
   aoeRadius: number;
   life: number;
   color: string;
+  isCrit: boolean;
   hitIds: Set<number>;
 }
 
@@ -245,6 +250,7 @@ interface SimAcidPool {
 export interface SimConfig {
   mode: ModeId;
   difficulty: DifficultyId;
+  arenaScale?: ArenaSizeId;
   startWave: number;
   turretsEnabled: boolean;
   players: LobbyPlayer[];
@@ -252,6 +258,12 @@ export interface SimConfig {
 
 const BOT_NAMES = ['Sgt. Vance', 'Cpl. Reyes', 'Spc. Kovács', 'Lt. Mercer'];
 const BOT_COLORS = ['#38BDF8', '#F59E0B', '#A78BFA', '#FB7185'];
+const BOT_COSMETICS: PlayerCosmetics[] = [
+  { skin: 'specops', hat: 'nvg', tracer: 'neon', aura: 'cyber' },
+  { skin: 'ronin', hat: 'beret', tracer: 'molten', aura: 'embers' },
+  { skin: 'cryo', hat: 'visor', tracer: 'neon', aura: 'frost' },
+  { skin: 'phantom', hat: 'skull', tracer: 'void', aura: 'void' }
+];
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -297,8 +309,12 @@ export class ZombieSiegeSimulation {
   private seq = 0;
   private mode: ModeId;
   private difficulty: DifficultyId;
+  private baseScale: number;
+  private areaLevel = 1;
+  private layout: ArenaLayout;
   private initialWave: number;
   private turretsEnabled: boolean;
+  private turretTargetMode: TurretTargetMode = 'nearest';
 
   private phase: MatchPhase = 'wave_prep';
   private wave = 1;
@@ -313,6 +329,7 @@ export class ZombieSiegeSimulation {
   private bannerTimer = 0;
 
   private players = new Map<string, SimPlayer>();
+  private savedCosmetics = new Map<string, PlayerCosmetics>();
   private extraAiIds: string[] = [];
   private zombies: SimZombie[] = [];
   private gates: SimGate[] = [];
@@ -328,17 +345,35 @@ export class ZombieSiegeSimulation {
   private spawnTimer = 0;
   private nextEntityId = 1;
 
-  // Reusable spatial grid buckets to avoid GC churn
-  private gridBuckets: SimZombie[][] = Array.from({ length: GRID_TOTAL }, () => []);
+  // Dynamic spatial grid sized to active ArenaLayout
+  private gridCols = 25;
+  private gridRows = 16;
+  private gridBuckets: SimZombie[][] = [];
 
   constructor(cfg: SimConfig) {
     this.mode = cfg.mode;
     this.difficulty = cfg.difficulty;
+    this.baseScale = getBaseArenaScale(cfg.arenaScale);
+    this.areaLevel = 1;
+    this.layout = computeArenaLayout(this.baseScale, this.areaLevel);
+    this.resizeSpatialGrid();
+
     this.initialWave = clamp(Math.round(cfg.startWave || 1), 1, 10);
     this.turretsEnabled = cfg.turretsEnabled;
     this.maxWaves = cfg.mode === '10-Wave Extraction' ? 10 : 0;
 
     this.initEntities(cfg.players);
+  }
+
+  private resizeSpatialGrid(): void {
+    this.gridCols = Math.ceil(this.layout.arenaW / GRID_CELL);
+    this.gridRows = Math.ceil(this.layout.arenaH / GRID_CELL);
+    const total = this.gridCols * this.gridRows;
+    this.gridBuckets = Array.from({ length: total }, () => []);
+  }
+
+  getLayout(): ArenaLayout {
+    return this.layout;
   }
 
   getExtraAiCount(): number {
@@ -348,6 +383,9 @@ export class ZombieSiegeSimulation {
   restart(players: LobbyPlayer[]): void {
     this.epoch++;
     this.seq = 0;
+    this.areaLevel = 1;
+    this.layout = computeArenaLayout(this.baseScale, this.areaLevel);
+    this.resizeSpatialGrid();
     this.zombies = [];
     this.projs = [];
     this.grenades = [];
@@ -361,6 +399,7 @@ export class ZombieSiegeSimulation {
     this.doubleCashTimer = 0;
     this.instaKillTimer = 0;
     this.gateTier = 1;
+    this.turretTargetMode = 'nearest';
     this.initEntities(players);
   }
 
@@ -373,7 +412,7 @@ export class ZombieSiegeSimulation {
     this.gateTier = 1;
     this.setBanner(`WAVE ${this.wave} INCOMING — FORTIFY PERIMETER`, 4.0);
 
-    const starterCash = 220 + (this.initialWave - 1) * 200;
+    const starterCash = 240 + (this.initialWave - 1) * 240;
 
     const baseList: Array<{ id: string; name: string; color: string; isBot: boolean }> =
       lobbyPlayers.map((p) => ({
@@ -398,11 +437,14 @@ export class ZombieSiegeSimulation {
     }
 
     baseList.forEach((p, idx) => {
-      this.players.set(p.id, this.createSimPlayer(p.id, p.name, p.color, p.isBot, idx, baseList.length, starterCash));
+      this.players.set(
+        p.id,
+        this.createSimPlayer(p.id, p.name, p.color, p.isBot, idx, baseList.length, starterCash)
+      );
     });
 
     const gateHp = this.getGateMaxHp();
-    this.gates = GATE_DEFS.map((g) => ({
+    this.gates = this.layout.gates.map((g) => ({
       id: g.id,
       x: g.x,
       y: g.y,
@@ -421,7 +463,7 @@ export class ZombieSiegeSimulation {
       repairTickAccum: 0
     }));
 
-    this.turrets = TURRET_PADS.map((pad) => ({
+    this.turrets = this.layout.turretPads.map((pad) => ({
       id: pad.id,
       level: 0,
       x: pad.x,
@@ -440,8 +482,9 @@ export class ZombieSiegeSimulation {
 
   private getGateMaxHp(): number {
     const diffMul = this.difficulty === 'Nightmare' ? 0.85 : this.difficulty === 'Frenzy' ? 0.95 : 1.0;
-    const tierMul = this.gateTier === 3 ? 1.95 : this.gateTier === 2 ? 1.45 : 1.0;
-    return Math.round(300 * diffMul * tierMul);
+    const tierMul = Math.pow(1.34, Math.max(0, this.gateTier - 1));
+    const areaMul = 1 + (this.areaLevel - 1) * 0.08;
+    return Math.round(300 * diffMul * tierMul * areaMul);
   }
 
   private createSimPlayer(
@@ -480,13 +523,20 @@ export class ZombieSiegeSimulation {
       minigun: WEAPON_DEFS.minigun.maxReserve
     };
 
+    const cos = this.savedCosmetics.get(id)
+      ? { ...this.savedCosmetics.get(id)! }
+      : isBot
+        ? { ...BOT_COSMETICS[idx % BOT_COSMETICS.length] }
+        : { ...DEFAULT_COSMETICS };
+
     return {
       id,
       name,
       color,
       isBot,
-      x: ARENA_W * 0.5 + Math.cos(angle) * rad,
-      y: ARENA_H * 0.5 + Math.sin(angle) * rad,
+      disconnected: false,
+      x: this.layout.arenaW * 0.5 + Math.cos(angle) * rad,
+      y: this.layout.arenaH * 0.5 + Math.sin(angle) * rad,
       vx: 0,
       vy: 0,
       aim: 0,
@@ -505,8 +555,11 @@ export class ZombieSiegeSimulation {
       fragCd: 0,
       mines: 2,
       mineCd: 0,
-      perkJugg: false,
-      perkSpeed: false,
+      perkJugg: 0,
+      perkSpeed: 0,
+      perkCrit: 0,
+      perkGreed: 0,
+      cos,
       weap: 'pistol',
       owned: new Set<WeaponId>(['pistol']),
       lvls,
@@ -521,24 +574,48 @@ export class ZombieSiegeSimulation {
       dashDy: 0,
       invuln: 1.5,
       interactCd: 0,
-      input: { bits: 0, aimAngle: 0, aimX: ARENA_W * 0.5, aimY: ARENA_H * 0.5 }
+      input: { bits: 0, aimAngle: 0, aimX: this.layout.arenaW * 0.5, aimY: this.layout.arenaH * 0.5 }
     };
   }
 
   syncPlayersRoster(lobbyPlayers: LobbyPlayer[]): void {
-    const lobbyIds = new Set(lobbyPlayers.map((p) => p.id));
-    for (const [id] of this.players) {
-      if (!lobbyIds.has(id) && !this.extraAiIds.includes(id)) {
-        this.players.delete(id);
+    const lobbyById = new Map(lobbyPlayers.map((p) => [p.id, p]));
+    // NEVER delete disconnected players mid-match! Preserve their cash, weapons, Mk 1-20 upgrades, perks, kills & cosmetics!
+    for (const [id, simP] of this.players) {
+      if (this.extraAiIds.includes(id)) continue;
+      const lp = lobbyById.get(id);
+      const isNowDisconnected = !lp || Boolean(lp.disconnected);
+      if (simP.disconnected && !isNowDisconnected) {
+        // Rejoined! Give brief spawn safety & restore full control
+        simP.disconnected = false;
+        simP.invuln = Math.max(simP.invuln, 2.5);
+        if (lp) {
+          simP.name = lp.name;
+          simP.color = lp.avatarColor || simP.color;
+        }
+        this.pushFx({ t: 'revive', x: simP.x, y: simP.y });
+        this.pushFx({ t: 'text', x: simP.x, y: simP.y - 30, txt: `${simP.name} REJOINED!`, c: '#34D399' });
+      } else {
+        simP.disconnected = isNowDisconnected;
+        if (isNowDisconnected) {
+          simP.input = { bits: 0, aimAngle: simP.aim, aimX: simP.x, aimY: simP.y };
+        }
       }
     }
-    const starterCash = 220 + (this.wave - 1) * 160;
+    const starterCash = 240 + (this.wave - 1) * 180;
     lobbyPlayers.forEach((lp, idx) => {
       if (!this.players.has(lp.id)) {
-        this.players.set(
+        const created = this.createSimPlayer(
           lp.id,
-          this.createSimPlayer(lp.id, lp.name, lp.avatarColor || '#34D399', lp.isBot, idx, lobbyPlayers.length, starterCash)
+          lp.name,
+          lp.avatarColor || '#34D399',
+          lp.isBot,
+          idx,
+          lobbyPlayers.length,
+          starterCash
         );
+        created.disconnected = Boolean(lp.disconnected);
+        this.players.set(lp.id, created);
       }
     });
   }
@@ -549,28 +626,150 @@ export class ZombieSiegeSimulation {
     p.input = input;
   }
 
+  private expandPerimeterArea(buyer: SimPlayer): void {
+    if (this.areaLevel >= MAX_UPGRADE_TIER) return;
+    const cost = getAreaExpandCost(this.areaLevel);
+    if (buyer.cash < cost) return;
+    buyer.cash -= cost;
+
+    const oldW = this.layout.arenaW;
+    const oldH = this.layout.arenaH;
+    const oldPadCount = this.layout.turretPads.length;
+
+    this.areaLevel += 1;
+    this.layout = computeArenaLayout(this.baseScale, this.areaLevel);
+    this.resizeSpatialGrid();
+
+    const rx = this.layout.arenaW / Math.max(1, oldW);
+    const ry = this.layout.arenaH / Math.max(1, oldH);
+
+    // Smoothly rescale all moving entities so compound expansion never clips anyone into walls
+    for (const p of this.players.values()) {
+      p.x = clamp(p.x * rx, 36, this.layout.arenaW - 36);
+      p.y = clamp(p.y * ry, 36, this.layout.arenaH - 36);
+      for (const w of this.layout.walls) {
+        const res = circleRectResolve(p.x, p.y, PLAYER_RADIUS, w.x, w.y, w.w, w.h);
+        p.x = res.x;
+        p.y = res.y;
+      }
+    }
+    for (const z of this.zombies) {
+      z.x = clamp(z.x * rx, 20, this.layout.arenaW - 20);
+      z.y = clamp(z.y * ry, 20, this.layout.arenaH - 20);
+      z.lastCheckX = z.x;
+      z.lastCheckY = z.y;
+      for (const w of this.layout.walls) {
+        const res = circleRectResolve(z.x, z.y, z.r, w.x, w.y, w.w, w.h);
+        z.x = res.x;
+        z.y = res.y;
+      }
+    }
+    for (const pr of this.projs) {
+      pr.x *= rx;
+      pr.y *= ry;
+    }
+    for (const g of this.grenades) {
+      g.sx *= rx;
+      g.sy *= ry;
+      g.tx *= rx;
+      g.ty *= ry;
+      g.x *= rx;
+      g.y *= ry;
+    }
+    for (const m of this.mines) {
+      m.x *= rx;
+      m.y *= ry;
+    }
+    for (const pk of this.pickups) {
+      pk.x *= rx;
+      pk.y *= ry;
+    }
+    for (const pl of this.pools) {
+      pl.x *= rx;
+      pl.y *= ry;
+    }
+
+    // Update gates to new expanded layout & boost HP
+    const newGateMax = this.getGateMaxHp();
+    for (let i = 0; i < this.layout.gates.length; i++) {
+      const def = this.layout.gates[i];
+      const existing = this.gates[i];
+      const prevRatio = existing && existing.maxHp > 0 ? existing.hp / existing.maxHp : 1;
+      const nextHp = Math.min(newGateMax, Math.round(newGateMax * Math.min(1, prevRatio + 0.25)));
+      this.gates[i] = {
+        id: def.id,
+        x: def.x,
+        y: def.y,
+        w: def.w,
+        h: def.h,
+        horizontal: def.horizontal,
+        approachX: def.approachX,
+        approachY: def.approachY,
+        entryX: def.entryX,
+        entryY: def.entryY,
+        repairX: def.repairX,
+        repairY: def.repairY,
+        hp: nextHp,
+        maxHp: newGateMax,
+        repairing: false,
+        repairTickAccum: 0
+      };
+    }
+
+    // Update turret pad positions & unlock extra Watchtower pads when crossing Sector 3 / 6!
+    for (let i = 0; i < this.layout.turretPads.length; i++) {
+      const pad = this.layout.turretPads[i];
+      if (this.turrets[i]) {
+        this.turrets[i].x = pad.x;
+        this.turrets[i].y = pad.y;
+      } else {
+        this.turrets.push({
+          id: pad.id,
+          level: 0,
+          x: pad.x,
+          y: pad.y,
+          aim: 0,
+          ammo: 0,
+          maxAmmo: 0,
+          fireCd: 0,
+          ownerId: '',
+          ownerName: '',
+          tx: 0,
+          ty: 0,
+          lockTimer: 0
+        });
+      }
+    }
+
+    const unlockedTowers = this.layout.turretPads.length - oldPadCount;
+    this.pushFx({ t: 'sfx', k: 'buy' });
+    this.pushFx({ t: 'revive', x: this.layout.arenaW * 0.5, y: this.layout.arenaH * 0.5 });
+    const extraMsg = unlockedTowers > 0 ? ` (+${unlockedTowers} NEW WATCHTOWERS!)` : '';
+    this.setBanner(
+      `${buyer.name.toUpperCase()} EXPANDED SECTOR LV ${this.areaLevel} (${this.layout.arenaW}×${this.layout.arenaH})${extraMsg}`,
+      3.8
+    );
+  }
+
   handleAction(
     playerId: string,
-    action:
-      | 'switch_weapon'
-      | 'buy_weapon'
-      | 'upgrade_weapon'
-      | 'buy_ammo'
-      | 'buy_med'
-      | 'buy_frags'
-      | 'buy_mines'
-      | 'mystery_box'
-      | 'call_airstrike'
-      | 'skip_prep'
-      | 'buy_perk_jugg'
-      | 'buy_perk_speed'
-      | 'upgrade_gates'
-      | 'deploy_turret',
+    action: Exclude<ClientActionPacket['action'], 'restart'>,
     weaponId?: WeaponId,
-    padId?: number
+    padId?: number,
+    cosmetics?: PlayerCosmetics
   ): void {
     const p = this.players.get(playerId);
-    if (!p || p.dead) return;
+    if (!p) return;
+
+    // Cosmetics can be changed anytime (even while downed/dead!)
+    if (action === 'set_cosmetics' && cosmetics) {
+      const clean = sanitizeCosmetics(cosmetics);
+      p.cos = clean;
+      this.savedCosmetics.set(playerId, clean);
+      return;
+    }
+
+    if (p.dead) return;
 
     if (action === 'switch_weapon' && weaponId) {
       if (p.downed && weaponId !== 'pistol') return;
@@ -578,6 +777,24 @@ export class ZombieSiegeSimulation {
         p.weap = weaponId;
         p.reloadTimer = 0;
       }
+      return;
+    }
+
+    if (action === 'cycle_turret_target') {
+      this.turretTargetMode =
+        this.turretTargetMode === 'nearest'
+          ? 'strongest'
+          : this.turretTargetMode === 'strongest'
+            ? 'weakest'
+            : 'nearest';
+      const label =
+        this.turretTargetMode === 'strongest'
+          ? 'BOSS / HEAVY FIRST'
+          : this.turretTargetMode === 'weakest'
+            ? 'FINISHER (LOWEST HP)'
+            : 'NEAREST THREAT';
+      this.pushFx({ t: 'sfx', k: 'repair' });
+      this.setBanner(`WATCHTOWER TARGETING: ${label}`, 2.4);
       return;
     }
 
@@ -591,7 +808,7 @@ export class ZombieSiegeSimulation {
       p.owned.add(weaponId);
       p.lvls[weaponId] = 1;
       p.magMap[weaponId] = getWeaponMagSize(weaponId, 1);
-      p.reserveMap[weaponId] = def.maxReserve;
+      p.reserveMap[weaponId] = getWeaponMaxReserve(weaponId, 1);
       p.weap = weaponId;
       p.reloadTimer = 0;
       this.pushFx({ t: 'sfx', k: 'buy' });
@@ -602,16 +819,17 @@ export class ZombieSiegeSimulation {
     if (action === 'upgrade_weapon' && weaponId) {
       if (!p.owned.has(weaponId)) return;
       const curLvl = p.lvls[weaponId] || 1;
-      if (curLvl >= 3) return;
+      if (curLvl >= MAX_UPGRADE_TIER) return;
       const cost = getWeaponUpgradeCost(weaponId, curLvl);
       if (p.cash < cost) return;
       p.cash -= cost;
-      p.lvls[weaponId] = curLvl + 1;
-      p.magMap[weaponId] = getWeaponMagSize(weaponId, curLvl + 1);
-      const def = WEAPON_DEFS[weaponId];
-      if (def.maxReserve > 0) p.reserveMap[weaponId] = def.maxReserve;
+      const nextLvl = curLvl + 1;
+      p.lvls[weaponId] = nextLvl;
+      p.magMap[weaponId] = getWeaponMagSize(weaponId, nextLvl);
+      const maxRes = getWeaponMaxReserve(weaponId, nextLvl);
+      if (maxRes > 0) p.reserveMap[weaponId] = maxRes;
       this.pushFx({ t: 'sfx', k: 'buy' });
-      this.pushFx({ t: 'text', x: p.x, y: p.y - 28, txt: `${def.shortName} MK ${curLvl + 1}!`, c: '#F59E0B' });
+      this.pushFx({ t: 'text', x: p.x, y: p.y - 28, txt: `${WEAPON_DEFS[weaponId].shortName} MK ${nextLvl}!`, c: '#F59E0B' });
       return;
     }
 
@@ -619,14 +837,15 @@ export class ZombieSiegeSimulation {
       if (p.cash < AMMO_COST) return;
       let refilled = false;
       for (const w of p.owned) {
-        const def = WEAPON_DEFS[w];
-        const maxMag = getWeaponMagSize(w, p.lvls[w] || 1);
+        const lvl = p.lvls[w] || 1;
+        const maxMag = getWeaponMagSize(w, lvl);
+        const maxRes = getWeaponMaxReserve(w, lvl);
         if (p.magMap[w] < maxMag) {
           p.magMap[w] = maxMag;
           refilled = true;
         }
-        if (def.maxReserve > 0 && p.reserveMap[w] < def.maxReserve) {
-          p.reserveMap[w] = def.maxReserve;
+        if (maxRes > 0 && p.reserveMap[w] < maxRes) {
+          p.reserveMap[w] = maxRes;
           refilled = true;
         }
       }
@@ -664,6 +883,20 @@ export class ZombieSiegeSimulation {
       return;
     }
 
+    if (action === 'share_cash') {
+      if (p.cash < SHARE_CASH_AMOUNT) return;
+      const allies = Array.from(this.players.values()).filter((a) => a.id !== p.id && !a.dead && !a.disconnected);
+      if (allies.length === 0) return;
+      p.cash -= SHARE_CASH_AMOUNT;
+      const each = Math.round(SHARE_CASH_AMOUNT / allies.length);
+      for (const a of allies) {
+        a.cash += each;
+        this.pushFx({ t: 'text', x: a.x, y: a.y - 28, txt: `+${formatCash(each)} FROM ${p.name}`, c: '#4ADE80' });
+      }
+      this.pushFx({ t: 'sfx', k: 'pickup' });
+      return;
+    }
+
     if (action === 'mystery_box') {
       if (p.cash < MYSTERY_BOX_COST) return;
       p.cash -= MYSTERY_BOX_COST;
@@ -678,28 +911,30 @@ export class ZombieSiegeSimulation {
         p.owned.add(pick);
         p.lvls[pick] = 1;
         p.magMap[pick] = getWeaponMagSize(pick, 1);
-        p.reserveMap[pick] = def.maxReserve;
+        p.reserveMap[pick] = getWeaponMaxReserve(pick, 1);
         p.weap = pick;
         p.reloadTimer = 0;
         this.pushFx({ t: 'sfx', k: 'pickup' });
-        this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: `MYSTERY BOX: ${def.name.toUpperCase()}!`, c: '#FACC15' });
+        this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: `MYSTERY: ${def.name.toUpperCase()}!`, c: '#FACC15' });
       } else {
         const cur = p.lvls[pick] || 1;
-        if (cur < 3) {
+        // Mystery Box can upgrade up to Mk 5 directly; higher tiers grant massive ammo + bonus cash!
+        if (cur < 5) {
           p.lvls[pick] = cur + 1;
           p.magMap[pick] = getWeaponMagSize(pick, cur + 1);
-          if (def.maxReserve > 0) p.reserveMap[pick] = def.maxReserve;
+          const maxRes = getWeaponMaxReserve(pick, cur + 1);
+          if (maxRes > 0) p.reserveMap[pick] = maxRes;
           p.weap = pick;
           this.pushFx({ t: 'sfx', k: 'pickup' });
-          this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: `MYSTERY UPGRADE: ${def.shortName} MK ${cur + 1}!`, c: '#FACC15' });
+          this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: `MYSTERY UP: ${def.shortName} MK ${cur + 1}!`, c: '#FACC15' });
         } else {
-          // Already maxed -> full ammo + bonus frags + partial refund
-          p.magMap[pick] = getWeaponMagSize(pick, 3);
-          if (def.maxReserve > 0) p.reserveMap[pick] = def.maxReserve;
+          p.magMap[pick] = getWeaponMagSize(pick, cur);
+          const maxRes = getWeaponMaxReserve(pick, cur);
+          if (maxRes > 0) p.reserveMap[pick] = maxRes;
           p.frags = MAX_FRAGS;
-          p.cash += 200;
+          p.cash += 300;
           this.pushFx({ t: 'sfx', k: 'pickup' });
-          this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: 'JACKPOT AMMO + FRAGS!', c: '#FACC15' });
+          this.pushFx({ t: 'text', x: p.x, y: p.y - 32, txt: 'JACKPOT AMMO + FRAGS + $300!', c: '#FACC15' });
         }
       }
       return;
@@ -708,14 +943,14 @@ export class ZombieSiegeSimulation {
     if (action === 'call_airstrike') {
       if (p.cash < AIRSTRIKE_COST) return;
       p.cash -= AIRSTRIKE_COST;
-      // Drop 8 rolling airstrike bombs along all 4 gate approaches & outer corners!
+      const g = this.layout.gates;
       const targets = [
-        { x: GATE_DEFS[0].approachX - 40, y: GATE_DEFS[0].approachY - 25 },
-        { x: GATE_DEFS[0].approachX + 40, y: GATE_DEFS[0].approachY - 25 },
-        { x: GATE_DEFS[1].approachX - 40, y: GATE_DEFS[1].approachY + 25 },
-        { x: GATE_DEFS[1].approachX + 40, y: GATE_DEFS[1].approachY + 25 },
-        { x: GATE_DEFS[2].approachX - 25, y: GATE_DEFS[2].approachY },
-        { x: GATE_DEFS[3].approachX + 25, y: GATE_DEFS[3].approachY }
+        { x: g[0].approachX - 48, y: g[0].approachY - 25 },
+        { x: g[0].approachX + 48, y: g[0].approachY - 25 },
+        { x: g[1].approachX - 48, y: g[1].approachY + 25 },
+        { x: g[1].approachX + 48, y: g[1].approachY + 25 },
+        { x: g[2].approachX - 25, y: g[2].approachY },
+        { x: g[3].approachX + 25, y: g[3].approachY }
       ];
       targets.forEach((pt, idx) => {
         if (this.grenades.length < MAX_GRENADES + 8) {
@@ -747,30 +982,60 @@ export class ZombieSiegeSimulation {
     }
 
     if (action === 'buy_perk_jugg') {
-      if (p.perkJugg || p.cash < JUGG_PERK_COST) return;
-      p.cash -= JUGG_PERK_COST;
-      p.perkJugg = true;
-      p.maxHp = 160;
-      p.hp = 160;
+      if (p.perkJugg >= MAX_UPGRADE_TIER) return;
+      const cost = getPerkUpgradeCost('jugg', p.perkJugg);
+      if (p.cash < cost) return;
+      p.cash -= cost;
+      p.perkJugg += 1;
+      p.maxHp = 100 + p.perkJugg * 35;
+      p.hp = p.maxHp;
       this.pushFx({ t: 'sfx', k: 'buy' });
       this.pushFx({ t: 'revive', x: p.x, y: p.y });
-      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: 'JUGGERNOG ARMOR (+60 HP)!', c: '#FB7185' });
+      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: `ARMOR LV ${p.perkJugg} (${p.maxHp} HP)!`, c: '#FB7185' });
       return;
     }
 
     if (action === 'buy_perk_speed') {
-      if (p.perkSpeed || p.cash < SPEED_PERK_COST) return;
-      p.cash -= SPEED_PERK_COST;
-      p.perkSpeed = true;
+      if (p.perkSpeed >= MAX_UPGRADE_TIER) return;
+      const cost = getPerkUpgradeCost('speed', p.perkSpeed);
+      if (p.cash < cost) return;
+      p.cash -= cost;
+      p.perkSpeed += 1;
       this.pushFx({ t: 'sfx', k: 'buy' });
       this.pushFx({ t: 'revive', x: p.x, y: p.y });
-      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: 'SPEED COLA (FAST RELOAD)!', c: '#38BDF8' });
+      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: `SPEED COLA LV ${p.perkSpeed}!`, c: '#38BDF8' });
+      return;
+    }
+
+    if (action === 'buy_perk_crit') {
+      if (p.perkCrit >= MAX_UPGRADE_TIER) return;
+      const cost = getPerkUpgradeCost('crit', p.perkCrit);
+      if (p.cash < cost) return;
+      p.cash -= cost;
+      p.perkCrit += 1;
+      const chance = Math.min(88, 8 + p.perkCrit * 4);
+      this.pushFx({ t: 'sfx', k: 'buy' });
+      this.pushFx({ t: 'revive', x: p.x, y: p.y });
+      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: `OPTICS LV ${p.perkCrit} (${chance}% CRIT)!`, c: '#FACC15' });
+      return;
+    }
+
+    if (action === 'buy_perk_greed') {
+      if (p.perkGreed >= MAX_UPGRADE_TIER) return;
+      const cost = getPerkUpgradeCost('greed', p.perkGreed);
+      if (p.cash < cost) return;
+      p.cash -= cost;
+      p.perkGreed += 1;
+      const bonus = p.perkGreed * 15;
+      this.pushFx({ t: 'sfx', k: 'buy' });
+      this.pushFx({ t: 'revive', x: p.x, y: p.y });
+      this.pushFx({ t: 'text', x: p.x, y: p.y - 30, txt: `GREED LV ${p.perkGreed} (+${bonus}% $)!`, c: '#4ADE80' });
       return;
     }
 
     if (action === 'upgrade_gates') {
-      if (this.gateTier >= 3) return;
-      const cost = GATE_UPGRADE_COSTS[this.gateTier - 1];
+      if (this.gateTier >= MAX_UPGRADE_TIER) return;
+      const cost = getGateUpgradeCost(this.gateTier);
       if (p.cash < cost) return;
       p.cash -= cost;
       this.gateTier += 1;
@@ -780,9 +1045,14 @@ export class ZombieSiegeSimulation {
         g.hp = nextMax;
         this.pushFx({ t: 'repair', x: g.x + g.w * 0.5, y: g.y + g.h * 0.5 });
       }
-      const label = this.gateTier === 3 ? 'PLASMA LASER GATES!' : 'REINFORCED STEEL GATES!';
+      const label = `TIER ${this.gateTier} ${getGateTierName(this.gateTier).toUpperCase()}!`;
       this.pushFx({ t: 'sfx', k: 'buy' });
-      this.setBanner(`${p.name.toUpperCase()} FORTIFIED BASE: ${label}`, 3.2);
+      this.setBanner(`${p.name.toUpperCase()} FORTIFIED GATES: ${label}`, 3.2);
+      return;
+    }
+
+    if (action === 'expand_area') {
+      this.expandPerimeterArea(p);
       return;
     }
 
@@ -790,20 +1060,22 @@ export class ZombieSiegeSimulation {
       if (!this.turretsEnabled) return;
       const turret = this.turrets[padId];
       if (!turret) return;
-      if (turret.level < 3) {
-        const cost = TURRET_COSTS[turret.level];
-        if (p.cash < cost) return;
-        p.cash -= cost;
-        turret.level += 1;
-        turret.maxAmmo = 160 + turret.level * 80;
-        turret.ammo = turret.maxAmmo;
-        turret.ownerId = p.id;
-        turret.ownerName = p.name;
-        this.pushFx({ t: 'sfx', k: 'buy' });
-        const tierName =
-          turret.level === 3 ? 'INFERNO TOWER MK 3!' : turret.level === 2 ? 'PIERCER TOWER MK 2!' : 'WATCHTOWER MK 1!';
-        this.pushFx({ t: 'text', x: turret.x, y: turret.y - 28, txt: tierName, c: '#F59E0B' });
-      } else if (turret.ammo < turret.maxAmmo * 0.85 && p.cash >= AMMO_COST) {
+      if (turret.level < MAX_UPGRADE_TIER) {
+        const cost = getTurretUpgradeCost(turret.level);
+        if (p.cash >= cost) {
+          p.cash -= cost;
+          turret.level += 1;
+          turret.maxAmmo = 200 + turret.level * 95;
+          turret.ammo = turret.maxAmmo;
+          turret.ownerId = p.id;
+          turret.ownerName = p.name;
+          this.pushFx({ t: 'sfx', k: 'buy' });
+          this.pushFx({ t: 'text', x: turret.x, y: turret.y - 28, txt: `TOWER MK ${turret.level}!`, c: '#F59E0B' });
+          return;
+        }
+      }
+      // If cannot afford upgrade or already Mk 20, refill ammo if low!
+      if (turret.level > 0 && turret.ammo < turret.maxAmmo * 0.85 && p.cash >= AMMO_COST) {
         p.cash -= AMMO_COST;
         turret.ammo = turret.maxAmmo;
         this.pushFx({ t: 'sfx', k: 'reload' });
@@ -818,7 +1090,7 @@ export class ZombieSiegeSimulation {
   }
 
   private pushFx(ev: FxEvent): void {
-    if (this.fxQueue.length < 56) {
+    if (this.fxQueue.length < 64) {
       this.fxQueue.push(ev);
     }
   }
@@ -833,15 +1105,15 @@ export class ZombieSiegeSimulation {
     const queue: ZombieKind[] = [];
 
     const hasBoss = waveNum % 3 === 0 || (this.maxWaves > 0 && waveNum === this.maxWaves);
-    const bossCount = hasBoss ? (waveNum >= 9 && playerCount >= 4 ? 2 : 1) : 0;
+    const bossCount = hasBoss ? (waveNum >= 12 ? 3 : waveNum >= 6 ? 2 : 1) : 0;
 
     for (let i = 0; i < totalCount; i++) {
       const r = Math.random();
-      if (waveNum >= 4 && r < 0.11) {
+      if (waveNum >= 4 && r < 0.12) {
         queue.push('charger');
-      } else if (waveNum >= 4 && r < 0.21) {
+      } else if (waveNum >= 4 && r < 0.22) {
         queue.push('exploder');
-      } else if (waveNum >= 3 && r < 0.34) {
+      } else if (waveNum >= 3 && r < 0.35) {
         queue.push('spitter');
       } else if (waveNum >= 2 && r < 0.58) {
         queue.push('runner');
@@ -860,14 +1132,13 @@ export class ZombieSiegeSimulation {
     this.pushFx({ t: 'sfx', k: 'wave' });
 
     if (hasBoss) {
-      this.setBanner(`WAVE ${waveNum} — JUGGERNAUT BOSS DETECTED!`, 4.5);
+      this.setBanner(`WAVE ${waveNum} — ${bossCount > 1 ? `${bossCount}x ` : ''}JUGGERNAUT BOSS DETECTED!`, 4.5);
     } else if (this.maxWaves > 0 && waveNum === this.maxWaves) {
       this.setBanner(`FINAL WAVE ${waveNum} — HOLD FOR EXTRACTION!`, 4.5);
     } else {
       this.setBanner(`WAVE ${waveNum} — ${totalCount + bossCount} HOSTILES`, 3.2);
     }
 
-    // Respawn dead players & grant +1 frag grenade per wave
     for (const p of this.players.values()) {
       if (p.dead) {
         p.dead = false;
@@ -875,8 +1146,8 @@ export class ZombieSiegeSimulation {
         p.hp = Math.round(p.maxHp * 0.75);
         p.bleed = BLEEDOUT_SECONDS;
         p.invuln = 2.5;
-        p.x = ARENA_W * 0.5 + (Math.random() - 0.5) * 90;
-        p.y = ARENA_H * 0.5 + (Math.random() - 0.5) * 90;
+        p.x = this.layout.arenaW * 0.5 + (Math.random() - 0.5) * 90;
+        p.y = this.layout.arenaH * 0.5 + (Math.random() - 0.5) * 90;
       }
       p.frags = Math.min(MAX_FRAGS, p.frags + 1);
     }
@@ -886,26 +1157,31 @@ export class ZombieSiegeSimulation {
     const playerCount = Math.max(1, this.players.size);
     const diffHpMul = this.difficulty === 'Nightmare' ? 1.4 : this.difficulty === 'Frenzy' ? 1.18 : 1.0;
     const diffSpdMul = this.difficulty === 'Nightmare' ? 1.14 : this.difficulty === 'Frenzy' ? 1.07 : 1.0;
-    const waveHpScale = 1 + (this.wave - 1) * 0.16;
+    // Scales smoothly early, ramps strongly in deep endless waves to challenge Mk 10–20 weapons!
+    const waveHpScale = (1 + (this.wave - 1) * 0.18) * (this.wave > 10 ? Math.pow(1.13, this.wave - 10) : 1);
     const playerHpScale = 1 + (playerCount - 1) * 0.14;
-    const cashMul = this.mode === 'Hardcore Night' ? 1.35 : 1.0;
+    const cashMul = (this.mode === 'Hardcore Night' ? 1.35 : 1.0) * (1 + Math.max(0, this.wave - 1) * 0.08);
 
-    // Spawn cleanly along outer road bands away from extreme tight map corners
+    const W = this.layout.arenaW;
+    const H = this.layout.arenaH;
+    const marginX = Math.min(260, W * 0.16);
+    const marginY = Math.min(180, H * 0.18);
+
     const edge = Math.floor(Math.random() * 4);
     let x = 0;
     let y = 0;
     if (edge === 0) {
-      x = 260 + Math.random() * (ARENA_W - 520);
+      x = marginX + Math.random() * (W - marginX * 2);
       y = 26;
     } else if (edge === 1) {
-      x = 260 + Math.random() * (ARENA_W - 520);
-      y = ARENA_H - 26;
+      x = marginX + Math.random() * (W - marginX * 2);
+      y = H - 26;
     } else if (edge === 2) {
       x = 26;
-      y = 180 + Math.random() * (ARENA_H - 360);
+      y = marginY + Math.random() * (H - marginY * 2);
     } else {
-      x = ARENA_W - 26;
-      y = 180 + Math.random() * (ARENA_H - 360);
+      x = W - 26;
+      y = marginY + Math.random() * (H - marginY * 2);
     }
 
     let r = 16;
@@ -943,11 +1219,17 @@ export class ZombieSiegeSimulation {
       baseHp = 700;
       speed = 70;
       damage = 30;
-      cash = 300;
+      cash = 320;
     }
 
-    const maxHp = Math.round(
-      baseHp * waveHpScale * diffHpMul * (kind === 'juggernaut' ? playerHpScale * 1.15 : 1 + (playerCount - 1) * 0.06)
+    const maxHp = Math.max(
+      1,
+      Math.round(
+        baseHp *
+          waveHpScale *
+          diffHpMul *
+          (kind === 'juggernaut' ? playerHpScale * 1.15 : 1 + (playerCount - 1) * 0.06)
+      )
     );
 
     this.zombies.push({
@@ -961,8 +1243,8 @@ export class ZombieSiegeSimulation {
       r,
       hp: maxHp,
       maxHp,
-      speed: speed * diffSpdMul * (1 + Math.min(0.28, (this.wave - 1) * 0.02)),
-      damage,
+      speed: speed * diffSpdMul * (1 + Math.min(0.38, (this.wave - 1) * 0.02)),
+      damage: Math.round(damage * (1 + Math.min(1.5, (this.wave - 1) * 0.03))),
       cash: Math.round(cash * cashMul),
       atkCd: 0.35,
       burnTimer: 0,
@@ -980,6 +1262,21 @@ export class ZombieSiegeSimulation {
     });
   }
 
+  /**
+   * Ironclad safety sweep: guarantees NO zombie can EVER remain alive at 0 HP
+   * under any splash, burn, thorns, chain-exploder, or rounding edge case.
+   */
+  private sweepDeadZombies(): void {
+    for (let i = this.zombies.length - 1; i >= 0; i--) {
+      if (i >= this.zombies.length) continue;
+      const z = this.zombies[i];
+      if (!Number.isFinite(z.hp) || z.hp <= 0.5) {
+        z.hp = 0;
+        this.killZombie(z, z.burnOwnerId || '');
+      }
+    }
+  }
+
   step(dtRaw: number): void {
     const dt = Math.min(0.05, Math.max(0.001, dtRaw));
     if (this.phase === 'victory' || this.phase === 'defeat') return;
@@ -992,6 +1289,16 @@ export class ZombieSiegeSimulation {
     if (this.doubleCashTimer > 0) this.doubleCashTimer = Math.max(0, this.doubleCashTimer - dt);
     if (this.instaKillTimer > 0) this.instaKillTimer = Math.max(0, this.instaKillTimer - dt);
 
+    // Passive gate auto-regeneration for Tier 3+ fortified barriers
+    if (this.gateTier >= 3) {
+      const regenRate = (this.gateTier - 2) * 3.8 * dt;
+      for (const g of this.gates) {
+        if (g.hp > 0 && g.hp < g.maxHp) {
+          g.hp = Math.min(g.maxHp, g.hp + regenRate);
+        }
+      }
+    }
+
     // Phase management
     if (this.phase === 'wave_prep') {
       this.prepTimer -= dt;
@@ -1001,7 +1308,7 @@ export class ZombieSiegeSimulation {
     } else if (this.phase === 'combat') {
       if (this.spawnQueue.length > 0 && this.zombies.length < MAX_ZOMBIES_ALIVE) {
         this.spawnTimer -= dt;
-        const spawnInterval = Math.max(0.14, 0.7 - this.wave * 0.045 - this.players.size * 0.025);
+        const spawnInterval = Math.max(0.12, 0.7 - this.wave * 0.042 - this.players.size * 0.025);
         while (this.spawnTimer <= 0 && this.spawnQueue.length > 0 && this.zombies.length < MAX_ZOMBIES_ALIVE) {
           const nextKind = this.spawnQueue.shift()!;
           this.spawnZombie(nextKind);
@@ -1014,20 +1321,22 @@ export class ZombieSiegeSimulation {
           this.setBanner('CHOPPER INBOUND — EXTRACTION IN 6s!', 6.0);
           this.pushFx({ t: 'sfx', k: 'victory' });
         } else {
-          const bonus = 90 + this.wave * 28;
+          const bonus = Math.round((100 + this.wave * 36) * (1 + Math.max(0, this.wave - 5) * 0.08));
           for (const p of this.players.values()) {
-            if (!p.dead) p.cash += bonus;
+            if (!p.dead) {
+              const greedMul = 1 + p.perkGreed * 0.15;
+              p.cash += Math.round(bonus * greedMul);
+            }
           }
-          // Free +35% ammo top-up for all active Watchtowers between waves!
           for (const t of this.turrets) {
             if (t.level > 0) {
-              t.ammo = Math.min(t.maxAmmo, t.ammo + Math.round(t.maxAmmo * 0.35));
+              t.ammo = Math.min(t.maxAmmo, t.ammo + Math.round(t.maxAmmo * 0.4));
             }
           }
           this.wave += 1;
           this.phase = 'wave_prep';
           this.prepTimer = 6.0;
-          this.setBanner(`WAVE CLEARED (+$${bonus}) — NEXT WAVE IN 6s`, 5.5);
+          this.setBanner(`WAVE CLEARED (+${formatCash(bonus)}) — NEXT WAVE IN 6s`, 5.5);
         }
       }
     } else if (this.phase === 'extraction') {
@@ -1048,24 +1357,29 @@ export class ZombieSiegeSimulation {
     this.updateProjectiles(dt);
     this.updateGrenades(dt);
     this.updateMines(dt);
+    this.sweepDeadZombies();
     this.updatePickups(dt);
     this.updateAcidPools(dt);
 
-    // Check Squad Wipe OR Solo/All-Humans-Dead Clean Stop (never trap dead human watching bots!)
+    // Check Squad Wipe OR Solo/All-Connected-Humans-Dead Clean Stop (disconnected players do not stall defeat!)
     let anySquadStanding = false;
-    let totalHumans = 0;
+    let totalConnectedHumans = 0;
     let anyHumanNotDead = false;
     for (const p of this.players.values()) {
+      if (p.disconnected) continue;
       if (!p.downed && !p.dead) anySquadStanding = true;
       if (!p.isBot) {
-        totalHumans++;
+        totalConnectedHumans++;
         if (!p.dead) anyHumanNotDead = true;
       }
     }
-    const allHumansDead = totalHumans > 0 && !anyHumanNotDead;
+    const allHumansDead = totalConnectedHumans > 0 && !anyHumanNotDead;
     if ((!anySquadStanding || allHumansDead) && this.players.size > 0) {
       this.phase = 'defeat';
-      this.setBanner(allHumansDead && anySquadStanding ? `SOLO DEFENDER FALLEN — WAVE ${this.wave}` : `OVERRUN ON WAVE ${this.wave}`, 10);
+      this.setBanner(
+        allHumansDead && anySquadStanding ? `SOLO DEFENDER FALLEN — WAVE ${this.wave}` : `OVERRUN ON WAVE ${this.wave}`,
+        10
+      );
       this.pushFx({ t: 'sfx', k: 'defeat' });
     }
   }
@@ -1083,6 +1397,8 @@ export class ZombieSiegeSimulation {
       frags: p.frags,
       perkJugg: p.perkJugg,
       perkSpeed: p.perkSpeed,
+      perkCrit: p.perkCrit,
+      perkGreed: p.perkGreed,
       weap: p.weap,
       owned: p.owned,
       lvls: p.lvls,
@@ -1138,6 +1454,7 @@ export class ZombieSiegeSimulation {
         gViews,
         tViews,
         pkViews,
+        this.layout,
         this.turretsEnabled,
         this.elapsed
       );
@@ -1147,6 +1464,8 @@ export class ZombieSiegeSimulation {
       if (dec.buyAmmo) this.handleAction(p.id, 'buy_ammo');
       if (dec.buyPerkJugg) this.handleAction(p.id, 'buy_perk_jugg');
       if (dec.buyPerkSpeed) this.handleAction(p.id, 'buy_perk_speed');
+      if (dec.buyPerkCrit) this.handleAction(p.id, 'buy_perk_crit');
+      if (dec.buyPerkGreed) this.handleAction(p.id, 'buy_perk_greed');
       if (dec.buyWeapon) this.handleAction(p.id, 'buy_weapon', dec.buyWeapon);
       if (dec.upgradeWeapon) this.handleAction(p.id, 'upgrade_weapon', dec.upgradeWeapon);
       if (typeof dec.deployTurretPad === 'number') {
@@ -1161,9 +1480,11 @@ export class ZombieSiegeSimulation {
     }
 
     const activeReviveTargets = new Set<string>();
+    const W = this.layout.arenaW;
+    const H = this.layout.arenaH;
 
     for (const p of this.players.values()) {
-      if (p.dead) continue;
+      if (p.dead || p.disconnected) continue;
 
       if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
       if (p.fireCd > 0) p.fireCd = Math.max(0, p.fireCd - dt);
@@ -1190,7 +1511,6 @@ export class ZombieSiegeSimulation {
       const bits = p.input.bits;
       p.aim = p.input.aimAngle;
 
-      // Movement
       let mx = 0;
       let my = 0;
       if (bits & IN_LEFT) mx -= 1;
@@ -1203,47 +1523,44 @@ export class ZombieSiegeSimulation {
         my /= mlen;
       }
 
-      // Tactical dodge roll
       if (!p.downed && (bits & IN_DASH) && p.dashCd <= 0 && mlen > 0) {
-        p.dashCd = p.perkSpeed ? 2.1 : 2.5;
+        p.dashCd = Math.max(1.15, 2.5 - p.perkSpeed * 0.08);
         p.dashTime = 0.16;
         p.dashDx = mx;
         p.dashDy = my;
         p.invuln = Math.max(p.invuln, 0.24);
       }
 
-      const speedMul = p.perkSpeed ? 1.16 : 1.0;
+      const speedMul = 1 + Math.min(0.6, p.perkSpeed * 0.045);
       const baseSpeed = p.downed ? 76 : 220 * speedMul;
       if (p.dashTime > 0) {
         p.dashTime = Math.max(0, p.dashTime - dt);
-        p.vx = p.dashDx * 550;
-        p.vy = p.dashDy * 550;
+        p.vx = p.dashDx * (550 * Math.min(1.28, speedMul));
+        p.vy = p.dashDy * (550 * Math.min(1.28, speedMul));
       } else {
         p.vx = mx * baseSpeed;
         p.vy = my * baseSpeed;
       }
 
-      p.x = clamp(p.x + p.vx * dt, 36, ARENA_W - 36);
-      p.y = clamp(p.y + p.vy * dt, 36, ARENA_H - 36);
+      p.x = clamp(p.x + p.vx * dt, 36, W - 36);
+      p.y = clamp(p.y + p.vy * dt, 36, H - 36);
 
-      // Collide player with solid compound walls (players pass freely through gates)
-      for (const w of WALL_RECTS) {
+      for (const w of this.layout.walls) {
         const res = circleRectResolve(p.x, p.y, PLAYER_RADIUS, w.x, w.y, w.w, w.h);
         p.x = res.x;
         p.y = res.y;
       }
 
-      // Throw Frag Grenade OVER walls ([G] or Right-Click)
       if (!p.downed && (bits & IN_GRENADE) && p.frags > 0 && p.fragCd <= 0 && this.grenades.length < MAX_GRENADES) {
         p.frags -= 1;
         p.fragCd = 0.65;
         const dx = p.input.aimX - p.x;
         const dy = p.input.aimY - p.y;
         const rawDist = Math.hypot(dx, dy);
-        const throwDist = clamp(rawDist, 75, 420);
+        const throwDist = clamp(rawDist, 75, 460);
         const ang = rawDist > 2 ? Math.atan2(dy, dx) : p.aim;
-        const tx = clamp(p.x + Math.cos(ang) * throwDist, 30, ARENA_W - 30);
-        const ty = clamp(p.y + Math.sin(ang) * throwDist, 30, ARENA_H - 30);
+        const tx = clamp(p.x + Math.cos(ang) * throwDist, 30, W - 30);
+        const ty = clamp(p.y + Math.sin(ang) * throwDist, 30, H - 30);
         this.grenades.push({
           id: this.nextEntityId++,
           ownerId: p.id,
@@ -1260,7 +1577,6 @@ export class ZombieSiegeSimulation {
         this.pushFx({ t: 'sfx', k: 'grenade' });
       }
 
-      // Plant Proximity Shock Mine ([F])
       if (!p.downed && (bits & IN_MINE) && p.mines > 0 && p.mineCd <= 0 && this.mines.length < MAX_PLACED_MINES) {
         p.mines -= 1;
         p.mineCd = 0.55;
@@ -1275,10 +1591,12 @@ export class ZombieSiegeSimulation {
         this.pushFx({ t: 'text', x: p.x, y: p.y - 24, txt: 'MINE ARMED', c: '#38BDF8' });
       }
 
-      // Reload handling (Speed Cola cuts reload time by 35%)
       const weapDef = WEAPON_DEFS[p.weap];
-      const maxMag = getWeaponMagSize(p.weap, p.lvls[p.weap] || 1);
-      const reloadSec = weapDef.reloadSec * (p.perkSpeed ? 0.65 : 1.0);
+      const weapLvl = p.lvls[p.weap] || 1;
+      const maxMag = getWeaponMagSize(p.weap, weapLvl);
+      const reloadMul = Math.max(0.32, Math.pow(0.92, p.perkSpeed));
+      const reloadSec = weapDef.reloadSec * reloadMul;
+
       if (p.reloadTimer > 0) {
         p.reloadTimer -= dt;
         if (p.reloadTimer <= 0) {
@@ -1302,7 +1620,6 @@ export class ZombieSiegeSimulation {
         this.pushFx({ t: 'sfx', k: 'reload' });
       }
 
-      // Firing
       if ((bits & IN_FIRE) && p.fireCd <= 0 && p.reloadTimer <= 0) {
         if (p.magMap[p.weap] > 0) {
           this.firePlayerWeapon(p);
@@ -1313,7 +1630,6 @@ export class ZombieSiegeSimulation {
         }
       }
 
-      // Context-sensitive [E] Interact (Revive > Barricade Repair > Watchtower > Med/Ammo)
       if (!p.downed && (bits & IN_INTERACT)) {
         let revivedSomeone = false;
         for (const ally of this.players.values()) {
@@ -1329,10 +1645,10 @@ export class ZombieSiegeSimulation {
               ally.hp = Math.round(ally.maxHp * 0.7);
               ally.invuln = 2.4;
               p.revives += 1;
-              p.cash += 80;
+              p.cash += 100;
               this.pushFx({ t: 'revive', x: ally.x, y: ally.y });
               this.pushFx({ t: 'sfx', k: 'revive' });
-              this.pushFx({ t: 'text', x: ally.x, y: ally.y - 30, txt: 'REVIVED! +$80', c: '#34D399' });
+              this.pushFx({ t: 'text', x: ally.x, y: ally.y - 30, txt: 'REVIVED! +$100', c: '#34D399' });
             }
             break;
           }
@@ -1343,13 +1659,13 @@ export class ZombieSiegeSimulation {
           for (const g of this.gates) {
             if (g.hp < g.maxHp && Math.hypot(g.repairX - p.x, g.repairY - p.y) <= 88) {
               g.repairing = true;
-              const repairRate = (60 + (this.gateTier - 1) * 20) * dt;
+              const repairRate = Math.max(60, g.maxHp * 0.22) * dt;
               g.hp = Math.min(g.maxHp, g.hp + repairRate);
               g.repairTickAccum += dt;
               repairedGate = true;
               if (g.repairTickAccum >= 0.45) {
                 g.repairTickAccum = 0;
-                p.cash += 12;
+                p.cash += Math.round(14 * (1 + p.perkGreed * 0.15));
                 this.pushFx({ t: 'repair', x: g.x + g.w * 0.5, y: g.y + g.h * 0.5 });
                 this.pushFx({ t: 'sfx', k: 'repair' });
               }
@@ -1368,7 +1684,7 @@ export class ZombieSiegeSimulation {
               }
             }
           }
-          const medSt = STATIONS.find((s) => s.id === 'medammo');
+          const medSt = this.layout.stations.find((s) => s.id === 'medammo');
           if (medSt && p.interactCd <= 0 && Math.hypot(medSt.x - p.x, medSt.y - p.y) <= medSt.radius + 22) {
             if (p.hp < p.maxHp * 0.95 && p.cash >= MED_COST) {
               this.handleAction(p.id, 'buy_med');
@@ -1393,21 +1709,29 @@ export class ZombieSiegeSimulation {
     const def = WEAPON_DEFS[p.weap];
     const lvl = p.lvls[p.weap] || 1;
     const instaMul = this.instaKillTimer > 0 ? 4 : 1;
-    const dmg = getWeaponDamage(p.weap, lvl) * instaMul;
+    const critChance = Math.min(0.88, 0.08 + p.perkCrit * 0.04);
+    const isCrit = Math.random() < critChance;
+    const critMul = isCrit ? 2.2 : 1.0;
+    const dmg = Math.round(getWeaponDamage(p.weap, lvl) * instaMul * critMul);
+    const shotColor = getTracerColor(p.cos.tracer, def.color);
 
     p.magMap[p.weap] -= 1;
-    p.fireCd = 1 / (def.fireRate * (1 + (lvl - 1) * 0.08));
+    p.fireCd = 1 / getWeaponFireRate(p.weap, lvl);
 
     const muzzleX = p.x + Math.cos(p.aim) * 24;
     const muzzleY = p.y + Math.sin(p.aim) * 24;
-    this.pushFx({ t: 'muzzle', x: muzzleX, y: muzzleY, c: def.color });
+    this.pushFx({ t: 'muzzle', x: muzzleX, y: muzzleY, c: shotColor });
     this.pushFx({ t: 'sfx', k: def.sfx });
 
+    const pierce = getWeaponPierce(p.weap, lvl);
+    const pellets = getWeaponPellets(p.weap, lvl);
+    const aoeRadius = getWeaponAoeRadius(p.weap, lvl);
+
     if (def.isBeam) {
-      const beamLen = 960;
+      const beamLen = Math.round(980 * Math.max(1, this.layout.scale * 0.92));
       const ex = muzzleX + Math.cos(p.aim) * beamLen;
       const ey = muzzleY + Math.sin(p.aim) * beamLen;
-      this.pushFx({ t: 'rail', x: muzzleX, y: muzzleY, x2: ex, y2: ey, c: def.color });
+      this.pushFx({ t: 'rail', x: muzzleX, y: muzzleY, x2: ex, y2: ey, c: shotColor });
 
       const dx = Math.cos(p.aim);
       const dy = Math.sin(p.aim);
@@ -1420,20 +1744,20 @@ export class ZombieSiegeSimulation {
         const proj = rx * dx + ry * dy;
         if (proj < 0 || proj > beamLen) continue;
         const perp = Math.abs(rx * -dy + ry * dx);
-        if (perp <= z.r + 13) {
+        if (perp <= z.r + 14) {
           targets.push(z);
         }
       }
       for (const z of targets) {
-        if (z.hp <= 0) continue;
-        this.damageZombie(z, dmg, p.id, dx * def.knockback, dy * def.knockback, 0);
+        if (z.hp <= 0.5) continue;
+        this.damageZombie(z, dmg, p.id, dx * def.knockback, dy * def.knockback, 0, isCrit);
         hits++;
-        if (hits >= def.pierce) break;
+        if (hits >= pierce) break;
       }
       return;
     }
 
-    for (let i = 0; i < def.pellets; i++) {
+    for (let i = 0; i < pellets; i++) {
       if (this.projs.length >= MAX_PROJECTILES) break;
       const spread = (Math.random() - 0.5) * def.spreadRad;
       const ang = p.aim + spread;
@@ -1449,57 +1773,50 @@ export class ZombieSiegeSimulation {
         vy: Math.sin(ang) * def.projSpeed,
         damage: dmg,
         knockback: def.knockback,
-        pierceLeft: def.pierce,
-        burnDps: def.burnDps * (1 + (lvl - 1) * 0.25),
-        aoeRadius: def.aoeRadius,
-        life: p.weap === 'plasma' ? 0.58 : p.weap === 'shotgun' ? 0.54 : 1.05,
-        color: def.color,
+        pierceLeft: pierce,
+        burnDps: def.burnDps > 0 ? Math.round(def.burnDps * Math.pow(1.22, lvl - 1)) : 0,
+        aoeRadius,
+        life: (p.weap === 'plasma' ? 0.6 : p.weap === 'shotgun' ? 0.56 : 1.1) * Math.max(1, this.layout.scale * 0.88),
+        color: shotColor,
+        isCrit,
         hitIds: new Set<number>()
       });
     }
   }
 
   private rebuildSpatialGrid(): void {
-    for (let i = 0; i < GRID_TOTAL; i++) {
+    const total = this.gridBuckets.length;
+    for (let i = 0; i < total; i++) {
       this.gridBuckets[i].length = 0;
     }
     for (let i = 0; i < this.zombies.length; i++) {
       const z = this.zombies[i];
-      const cx = clamp(Math.floor(z.x / GRID_CELL), 0, GRID_COLS - 1);
-      const cy = clamp(Math.floor(z.y / GRID_CELL), 0, GRID_ROWS - 1);
-      this.gridBuckets[cy * GRID_COLS + cx].push(z);
+      const cx = clamp(Math.floor(z.x / GRID_CELL), 0, this.gridCols - 1);
+      const cy = clamp(Math.floor(z.y / GRID_CELL), 0, this.gridRows - 1);
+      this.gridBuckets[cy * this.gridCols + cx].push(z);
     }
   }
 
-  /**
-   * 3-Stage Perimeter + Corner Roundabout + Broken-Gate Funnel Pathfinding:
-   * 1. Zombies inside the compound hunt players directly (or exit via open gate if target is outside).
-   * 2. Zombies outside pick the best gate, routing cleanly via OUTER_CORNERS when on another wall face
-   *    so they NEVER slam diagonally into L-shaped outer corners.
-   * 3. Once aligned with the gate opening, they drive straight to (entryX, entryY) — 82px DEEP INSIDE
-   *    the compound — so broken gates ALWAYS let zombies pour smoothly inside!
-   */
   private computeZombieGoal(z: SimZombie, targetP: SimPlayer | null): { x: number; y: number } {
-    const padIn = WALL_THICK * 0.5 + z.r + 4;
+    const L = this.layout;
+    const padIn = L.wallThick * 0.5 + z.r + 4;
     const insideCompound =
-      z.x > COMPOUND_LEFT + padIn &&
-      z.x < COMPOUND_RIGHT - padIn &&
-      z.y > COMPOUND_TOP + padIn &&
-      z.y < COMPOUND_BOTTOM - padIn;
+      z.x > L.compoundLeft + padIn &&
+      z.x < L.compoundRight - padIn &&
+      z.y > L.compoundTop + padIn &&
+      z.y < L.compoundBottom - padIn;
 
     const targetInside =
       !targetP ||
-      (targetP.x > COMPOUND_LEFT + 10 &&
-        targetP.x < COMPOUND_RIGHT - 10 &&
-        targetP.y > COMPOUND_TOP + 10 &&
-        targetP.y < COMPOUND_BOTTOM - 10);
+      (targetP.x > L.compoundLeft + 10 &&
+        targetP.x < L.compoundRight - 10 &&
+        targetP.y > L.compoundTop + 10 &&
+        targetP.y < L.compoundBottom - 10);
 
-    // Case A: Zombie is inside compound
     if (insideCompound) {
       if (targetP && targetInside) {
         return { x: targetP.x, y: targetP.y };
       }
-      // If all alive players stepped outside, route out through nearest broken (or nearest) gate
       let exitGate = this.gates[0];
       let bestScore = Infinity;
       for (const g of this.gates) {
@@ -1511,22 +1828,20 @@ export class ZombieSiegeSimulation {
         }
       }
       const aligned = exitGate.horizontal
-        ? Math.abs(z.x - exitGate.entryX) <= GATE_HALF_SPAN - z.r - 10
-        : Math.abs(z.y - exitGate.entryY) <= GATE_HALF_SPAN - z.r - 10;
+        ? Math.abs(z.x - exitGate.entryX) <= L.gateHalfSpan - z.r - 10
+        : Math.abs(z.y - exitGate.entryY) <= L.gateHalfSpan - z.r - 10;
       if (!aligned) return { x: exitGate.entryX, y: exitGate.entryY };
       return { x: exitGate.approachX, y: exitGate.approachY };
     }
 
-    // Case B: Zombie is outside & target player is ALSO outside with clear line of sight
-    if (targetP && !targetInside && !segmentHitsWall(z.x, z.y, targetP.x, targetP.y)) {
+    if (targetP && !targetInside && !segmentHitsWall(z.x, z.y, targetP.x, targetP.y, L.walls)) {
       return { x: targetP.x, y: targetP.y };
     }
 
-    // Case C: Zombie is outside compound and wants to enter!
-    const isLeft = z.x < COMPOUND_LEFT - WALL_THICK * 0.5;
-    const isRight = z.x > COMPOUND_RIGHT + WALL_THICK * 0.5;
-    const isTop = z.y < COMPOUND_TOP - WALL_THICK * 0.5;
-    const isBottom = z.y > COMPOUND_BOTTOM + WALL_THICK * 0.5;
+    const isLeft = z.x < L.compoundLeft - L.wallThick * 0.5;
+    const isRight = z.x > L.compoundRight + L.wallThick * 0.5;
+    const isTop = z.y < L.compoundTop - L.wallThick * 0.5;
+    const isBottom = z.y > L.compoundBottom + L.wallThick * 0.5;
 
     let bestGate = this.gates[0];
     let bestScore = Infinity;
@@ -1540,43 +1855,40 @@ export class ZombieSiegeSimulation {
         (g.id === 'west' && isLeft) ||
         (g.id === 'east' && isRight);
       let score = d;
-      if (g.hp <= 0) score *= 0.62; // Strongly attract zombies to breached doors
-      if (!sameSide) score += 160; // Penalize wrapping around corners unless clearly better
+      if (g.hp <= 0) score *= 0.62;
+      if (!sameSide) score += 160;
       if (score < bestScore) {
         bestScore = score;
         bestGate = g;
       }
     }
 
-    // If zombie is already inside the doorway slab corridor, pull straight to entryX/entryY deep inside!
     const inDoorCorridor = bestGate.horizontal
-      ? Math.abs(z.x - bestGate.entryX) <= GATE_HALF_SPAN - z.r - 8 &&
+      ? Math.abs(z.x - bestGate.entryX) <= L.gateHalfSpan - z.r - 8 &&
         Math.abs(z.y - (bestGate.y + bestGate.h * 0.5)) <= 76
-      : Math.abs(z.y - bestGate.entryY) <= GATE_HALF_SPAN - z.r - 8 &&
+      : Math.abs(z.y - bestGate.entryY) <= L.gateHalfSpan - z.r - 8 &&
         Math.abs(z.x - (bestGate.x + bestGate.w * 0.5)) <= 76;
 
     if (inDoorCorridor) {
       return { x: bestGate.entryX, y: bestGate.entryY };
     }
 
-    // Route via outer corner roundabout if zombie is on an adjacent/opposite wall face
     if (bestGate.id === 'north' && !isTop) {
-      return z.x < ARENA_W * 0.5 ? OUTER_CORNERS.nw : OUTER_CORNERS.ne;
+      return z.x < L.arenaW * 0.5 ? L.outerCorners.nw : L.outerCorners.ne;
     }
     if (bestGate.id === 'south' && !isBottom) {
-      return z.x < ARENA_W * 0.5 ? OUTER_CORNERS.sw : OUTER_CORNERS.se;
+      return z.x < L.arenaW * 0.5 ? L.outerCorners.sw : L.outerCorners.se;
     }
     if (bestGate.id === 'west' && !isLeft) {
-      return z.y < ARENA_H * 0.5 ? OUTER_CORNERS.nw : OUTER_CORNERS.sw;
+      return z.y < L.arenaH * 0.5 ? L.outerCorners.nw : L.outerCorners.sw;
     }
     if (bestGate.id === 'east' && !isRight) {
-      return z.y < ARENA_H * 0.5 ? OUTER_CORNERS.ne : OUTER_CORNERS.se;
+      return z.y < L.arenaH * 0.5 ? L.outerCorners.ne : L.outerCorners.se;
     }
 
-    // On the same side as bestGate: funnel to approach point first if off-center, then drive straight through to entry!
     const alignedWithOpening = bestGate.horizontal
-      ? Math.abs(z.x - bestGate.entryX) <= GATE_HALF_SPAN - z.r - 12
-      : Math.abs(z.y - bestGate.entryY) <= GATE_HALF_SPAN - z.r - 12;
+      ? Math.abs(z.x - bestGate.entryX) <= L.gateHalfSpan - z.r - 12
+      : Math.abs(z.y - bestGate.entryY) <= L.gateHalfSpan - z.r - 12;
 
     if (!alignedWithOpening) {
       return { x: bestGate.approachX, y: bestGate.approachY };
@@ -1585,20 +1897,29 @@ export class ZombieSiegeSimulation {
   }
 
   private updateZombies(dt: number): void {
-    const alivePlayers = Array.from(this.players.values()).filter((p) => !p.dead);
+    const alivePlayers = Array.from(this.players.values()).filter((p) => !p.dead && !p.disconnected);
+    const L = this.layout;
 
     for (let i = this.zombies.length - 1; i >= 0; i--) {
       if (i >= this.zombies.length) continue;
       const z = this.zombies[i];
+
+      // Ironclad 0-HP guard right at the top of each zombie update
+      if (!Number.isFinite(z.hp) || z.hp <= 0.5) {
+        z.hp = 0;
+        this.killZombie(z, z.burnOwnerId || '');
+        continue;
+      }
+
       z.hitGateThisTick = false;
 
       if (z.flashTimer > 0) z.flashTimer = Math.max(0, z.flashTimer - dt);
 
-      // Burn DoT
       if (z.burnTimer > 0) {
         z.burnTimer -= dt;
         z.hp -= z.burnDps * dt;
-        if (z.hp <= 0) {
+        if (z.hp <= 0.5) {
+          z.hp = 0;
           this.killZombie(z, z.burnOwnerId);
           continue;
         }
@@ -1607,7 +1928,6 @@ export class ZombieSiegeSimulation {
       if (z.atkCd > 0) z.atkCd -= dt;
       if (z.slamCd > 0) z.slamCd -= dt;
 
-      // Juggernaut slam telegraph execution
       if (z.k === 'juggernaut' && z.slamTele > 0) {
         z.slamTele += dt * 1.15;
         z.vx *= 0.85;
@@ -1636,7 +1956,6 @@ export class ZombieSiegeSimulation {
         continue;
       }
 
-      // Find nearest target player
       let targetP: SimPlayer | null = null;
       let targetDist = Infinity;
       for (const p of alivePlayers) {
@@ -1653,11 +1972,10 @@ export class ZombieSiegeSimulation {
       const dist = Math.hypot(dx, dy) || 1;
       z.a = Math.atan2(dy, dx);
 
-      // Spitter ranged attack — ONLY stop to spit if clear line-of-sight (no shooting concrete walls!)
       let spitterHeld = false;
       if (z.k === 'spitter' && targetP) {
         const pDist = Math.hypot(targetP.x - z.x, targetP.y - z.y);
-        if (pDist < 370 && pDist > 115 && !segmentHitsWall(z.x, z.y, targetP.x, targetP.y)) {
+        if (pDist < 370 && pDist > 115 && !segmentHitsWall(z.x, z.y, targetP.x, targetP.y, L.walls)) {
           spitterHeld = true;
           z.vx *= 0.85;
           z.vy *= 0.85;
@@ -1681,6 +1999,7 @@ export class ZombieSiegeSimulation {
               aoeRadius: 48,
               life: 1.5,
               color: '#A3E635',
+              isCrit: false,
               hitIds: new Set<number>()
             });
             this.pushFx({ t: 'sfx', k: 'spit' });
@@ -1694,25 +2013,23 @@ export class ZombieSiegeSimulation {
           z.vx = Math.cos(z.unstuckAng) * z.speed * 1.1;
           z.vy = Math.sin(z.unstuckAng) * z.speed * 1.1;
         } else {
-          // Charger sprints faster when lined up with goal
           const spd = z.k === 'charger' && dist < 290 ? z.speed * 1.22 : z.speed;
           z.vx = (dx / dist) * spd;
           z.vy = (dy / dist) * spd;
         }
       }
 
-      // Lightweight O(1) spatial-grid separation
-      const cx = clamp(Math.floor(z.x / GRID_CELL), 0, GRID_COLS - 1);
-      const cy = clamp(Math.floor(z.y / GRID_CELL), 0, GRID_ROWS - 1);
+      const cx = clamp(Math.floor(z.x / GRID_CELL), 0, this.gridCols - 1);
+      const cy = clamp(Math.floor(z.y / GRID_CELL), 0, this.gridRows - 1);
       let sepX = 0;
       let sepY = 0;
       for (let oy = -1; oy <= 1; oy++) {
         const ny = cy + oy;
-        if (ny < 0 || ny >= GRID_ROWS) continue;
+        if (ny < 0 || ny >= this.gridRows) continue;
         for (let ox = -1; ox <= 1; ox++) {
           const nx = cx + ox;
-          if (nx < 0 || nx >= GRID_COLS) continue;
-          const bucket = this.gridBuckets[ny * GRID_COLS + nx];
+          if (nx < 0 || nx >= this.gridCols) continue;
+          const bucket = this.gridBuckets[ny * this.gridCols + nx];
           for (let b = 0; b < bucket.length; b++) {
             const other = bucket[b];
             if (other.id === z.id) continue;
@@ -1730,12 +2047,11 @@ export class ZombieSiegeSimulation {
         }
       }
 
-      z.x = clamp(z.x + (z.vx + sepX) * dt, 20, ARENA_W - 20);
-      z.y = clamp(z.y + (z.vy + sepY) * dt, 20, ARENA_H - 20);
+      z.x = clamp(z.x + (z.vx + sepX) * dt, 20, L.arenaW - 20);
+      z.y = clamp(z.y + (z.vy + sepY) * dt, 20, L.arenaH - 20);
 
-      // Collide with solid compound walls
       let hitWall = false;
-      for (const w of WALL_RECTS) {
+      for (const w of L.walls) {
         const res = circleRectResolve(z.x, z.y, z.r, w.x, w.y, w.w, w.h);
         if (res.hit) {
           z.x = res.x;
@@ -1744,7 +2060,7 @@ export class ZombieSiegeSimulation {
         }
       }
 
-      // Collide with INTACT barricade gates & smash them
+      let diedOnThorns = false;
       for (const g of this.gates) {
         if (g.hp <= 0) continue;
         const res = circleRectResolve(z.x, z.y, z.r, g.x, g.y, g.w, g.h);
@@ -1754,18 +2070,28 @@ export class ZombieSiegeSimulation {
           z.hitGateThisTick = true;
           if (z.atkCd <= 0) {
             z.atkCd = z.k === 'charger' ? 0.55 : 0.82;
-            const gateDmg = z.k === 'charger' ? z.damage * 1.9 : z.k === 'juggernaut' ? z.damage * 1.7 : z.damage * 1.15;
+            const gateDmg =
+              z.k === 'charger' ? z.damage * 1.9 : z.k === 'juggernaut' ? z.damage * 1.7 : z.damage * 1.15;
             g.hp = Math.max(0, g.hp - gateDmg);
             this.pushFx({ t: 'hit', x: z.x, y: z.y, c: '#F59E0B' });
             if (g.hp === 0) {
               this.setBanner(`${g.id.toUpperCase()} GATE BREACHED!`, 2.8);
               this.pushFx({ t: 'explode', x: g.x + g.w * 0.5, y: g.y + g.h * 0.5, r: 54, c: '#F59E0B' });
             }
+            // Tier 3+ Plasma/Aegis/Quantum barriers reflect electric shock damage back at attackers!
+            if (this.gateTier >= 3 && g.hp > 0) {
+              const thorns = Math.round(10 * Math.pow(1.25, this.gateTier - 3));
+              this.damageZombie(z, thorns, '', 0, 0, 0);
+              if (z.hp <= 0.5) {
+                diedOnThorns = true;
+                break;
+              }
+            }
           }
         }
       }
+      if (diedOnThorns) continue;
 
-      // Anti-stuck watchdog: if zombie barely moved while not intentionally holding/attacking, slide clear!
       z.checkTimer -= dt;
       if (z.checkTimer <= 0) {
         z.checkTimer = 0.75;
@@ -1773,20 +2099,19 @@ export class ZombieSiegeSimulation {
         z.lastCheckX = z.x;
         z.lastCheckY = z.y;
         if (moved < 12 && !z.hitGateThisTick && !spitterHeld && z.slamTele <= 0) {
-          // Steer cleanly tangent to wall / toward nearest outer corner waypoint or compound center
           const sign = z.id % 2 === 0 ? 1 : -1;
-          z.unstuckAng = hitWall ? z.a + sign * (Math.PI * 0.55) : Math.atan2(ARENA_H * 0.5 - z.y, ARENA_W * 0.5 - z.x);
+          z.unstuckAng = hitWall
+            ? z.a + sign * (Math.PI * 0.55)
+            : Math.atan2(L.arenaH * 0.5 - z.y, L.arenaW * 0.5 - z.x);
           z.unstuckTimer = 0.65;
         }
       }
 
-      // Juggernaut start slam telegraph when near a player
       if (z.k === 'juggernaut' && z.slamCd <= 0 && targetP && Math.hypot(targetP.x - z.x, targetP.y - z.y) < 125) {
         z.slamTele = 0.01;
         continue;
       }
 
-      // Melee / Exploder attack against players
       if (targetP) {
         const pDist = Math.hypot(targetP.x - z.x, targetP.y - z.y);
         if (z.k === 'exploder' && pDist <= z.r + PLAYER_RADIUS + 26) {
@@ -1801,13 +2126,25 @@ export class ZombieSiegeSimulation {
     }
   }
 
+  /**
+   * FIXED 0-HP BUG:
+   * 1. Splice this exploder out FIRST so recursive chain detonations can never infinite-loop.
+   * 2. Route splash damage through damageZombie() instead of raw `other.hp -= 60`,
+   *    guaranteeing every zombie reduced to <= 0 HP dies cleanly and awards kill credit!
+   */
   private detonateExploder(z: SimZombie, killerId: string): void {
+    const idx = this.zombies.indexOf(z);
+    if (idx === -1) return;
+    this.zombies.splice(idx, 1);
+    z.hp = 0;
+
     const blastR = 118;
     this.pushFx({ t: 'explode', x: z.x, y: z.y, r: blastR, c: '#FB923C' });
     this.pushFx({ t: 'sfx', k: 'explode' });
+    this.awardKillCredit(z, killerId);
 
     for (const p of this.players.values()) {
-      if (p.dead) continue;
+      if (p.dead || p.disconnected) continue;
       const d = Math.hypot(p.x - z.x, p.y - z.y);
       if (d <= blastR) {
         this.damagePlayer(p, Math.round(34 * (1 - d / (blastR * 1.3))));
@@ -1818,18 +2155,26 @@ export class ZombieSiegeSimulation {
         g.hp = Math.max(0, g.hp - 65);
       }
     }
-    for (let i = this.zombies.length - 1; i >= 0; i--) {
+
+    const splashVictims: SimZombie[] = [];
+    for (let i = 0; i < this.zombies.length; i++) {
       const other = this.zombies[i];
-      if (other.id === z.id) continue;
-      if (Math.hypot(other.x - z.x, other.y - z.y) <= blastR) {
-        other.hp -= 60;
-        other.flashTimer = 0.08;
+      if (other.hp > 0.5 && Math.hypot(other.x - z.x, other.y - z.y) <= blastR) {
+        splashVictims.push(other);
       }
     }
-
-    const idx = this.zombies.indexOf(z);
-    if (idx !== -1) this.zombies.splice(idx, 1);
-    this.awardKillCredit(z, killerId);
+    for (const other of splashVictims) {
+      if (other.hp <= 0.5) continue;
+      const d = Math.hypot(other.x - z.x, other.y - z.y) || 1;
+      this.damageZombie(
+        other,
+        65,
+        killerId,
+        ((other.x - z.x) / d) * 140,
+        ((other.y - z.y) / d) * 140,
+        0
+      );
+    }
   }
 
   private awardKillCredit(z: SimZombie, killerId: string): void {
@@ -1840,9 +2185,10 @@ export class ZombieSiegeSimulation {
         p.kills += 1;
         p.combo += 1;
         p.comboTimer = 3.2;
-        const comboBonus = p.combo >= 10 ? 1.5 : p.combo >= 5 ? 1.25 : 1.0;
-        p.cash += Math.round(z.cash * doubleMul * comboBonus);
-        if (p.combo === 5 || p.combo === 10 || p.combo === 20) {
+        const comboBonus = p.combo >= 20 ? 1.85 : p.combo >= 10 ? 1.5 : p.combo >= 5 ? 1.25 : 1.0;
+        const greedMul = 1 + p.perkGreed * 0.15;
+        p.cash += Math.round(z.cash * doubleMul * comboBonus * greedMul);
+        if (p.combo === 5 || p.combo === 10 || p.combo === 20 || p.combo === 50) {
           this.pushFx({
             t: 'text',
             x: p.x,
@@ -1854,9 +2200,8 @@ export class ZombieSiegeSimulation {
       }
     }
 
-    // Battlefield power-up pickup drops (~11% on normal zombies, 100% on Juggernauts)
     if (this.pickups.length < MAX_PICKUPS) {
-      const dropChance = z.k === 'juggernaut' ? 1.0 : z.k === 'charger' ? 0.24 : 0.1;
+      const dropChance = z.k === 'juggernaut' ? 1.0 : z.k === 'charger' ? 0.24 : 0.11;
       if (Math.random() < dropChance) {
         const roll = Math.random();
         const kind: PickupKind =
@@ -1876,8 +2221,8 @@ export class ZombieSiegeSimulation {
         this.pickups.push({
           id: this.nextEntityId++,
           k: kind,
-          x: clamp(z.x, 70, ARENA_W - 70),
-          y: clamp(z.y, 70, ARENA_H - 70),
+          x: clamp(z.x, 70, this.layout.arenaW - 70),
+          y: clamp(z.y, 70, this.layout.arenaH - 70),
           t: 18.0
         });
       }
@@ -1885,7 +2230,7 @@ export class ZombieSiegeSimulation {
   }
 
   private damagePlayer(p: SimPlayer, amount: number): void {
-    if (p.dead || p.invuln > 0) return;
+    if (p.dead || p.disconnected || p.invuln > 0) return;
     if (p.downed) {
       p.bleed = Math.max(0, p.bleed - amount * 0.14);
       return;
@@ -1911,14 +2256,19 @@ export class ZombieSiegeSimulation {
     ownerId: string,
     kbX: number,
     kbY: number,
-    burnDps: number
+    burnDps: number,
+    isCrit = false
   ): void {
-    if (z.hp <= 0) return;
+    if (z.hp <= 0.5) {
+      z.hp = 0;
+      this.killZombie(z, ownerId);
+      return;
+    }
     z.hp -= damage;
     z.flashTimer = 0.09;
     const kbMul = z.k === 'juggernaut' ? 0.1 : z.k === 'charger' ? 0.35 : 1;
-    z.x = clamp(z.x + kbX * 0.08 * kbMul, 20, ARENA_W - 20);
-    z.y = clamp(z.y + kbY * 0.08 * kbMul, 20, ARENA_H - 20);
+    z.x = clamp(z.x + kbX * 0.08 * kbMul, 20, this.layout.arenaW - 20);
+    z.y = clamp(z.y + kbY * 0.08 * kbMul, 20, this.layout.arenaH - 20);
 
     if (burnDps > 0) {
       z.burnTimer = 3.0;
@@ -1926,9 +2276,13 @@ export class ZombieSiegeSimulation {
       z.burnOwnerId = ownerId;
     }
 
-    this.pushFx({ t: 'hit', x: z.x, y: z.y, c: z.k === 'juggernaut' ? '#F59E0B' : '#34D399' });
+    this.pushFx({ t: 'hit', x: z.x, y: z.y, c: isCrit ? '#FACC15' : z.k === 'juggernaut' ? '#F59E0B' : '#34D399' });
+    if (isCrit) {
+      this.pushFx({ t: 'text', x: z.x, y: z.y - z.r - 8, txt: `CRIT ${damage}!`, c: '#FACC15' });
+    }
 
-    if (z.hp <= 0) {
+    if (z.hp <= 0.5) {
+      z.hp = 0;
       this.killZombie(z, ownerId);
     } else {
       this.pushFx({ t: 'sfx', k: 'hit' });
@@ -1941,7 +2295,9 @@ export class ZombieSiegeSimulation {
       return;
     }
     const idx = this.zombies.indexOf(z);
-    if (idx !== -1) this.zombies.splice(idx, 1);
+    if (idx === -1) return;
+    this.zombies.splice(idx, 1);
+    z.hp = 0;
 
     this.pushFx({ t: 'sfx', k: 'kill' });
     this.pushFx({
@@ -1955,20 +2311,19 @@ export class ZombieSiegeSimulation {
     this.awardKillCredit(z, killerId);
 
     if (z.k === 'juggernaut') {
-      const squadBonus = this.doubleCashTimer > 0 ? 280 : 140;
+      const squadBonus = this.doubleCashTimer > 0 ? 320 : 160;
       for (const p of this.players.values()) {
-        if (!p.dead) p.cash += squadBonus;
+        if (!p.dead) {
+          p.cash += Math.round(squadBonus * (1 + p.perkGreed * 0.15));
+        }
       }
       this.pushFx({ t: 'text', x: z.x, y: z.y - 34, txt: `JUGGERNAUT DOWN! +$${squadBonus} SQUAD`, c: '#F59E0B' });
     }
   }
 
   /**
-   * Elevated Watchtower Turrets:
-   * Mounted high on steel watchtowers so all rounds fly cleanly OVER compound walls!
-   * - Mk I: Twin-Autocannon (460px range, cyan rounds)
-   * - Mk II: Piercing Heavy Gatling (550px range, emerald rounds, pierces 2 zombies)
-   * - Mk III: Inferno Siege Tower (650px range, gold AoE explosive + burn rounds)
+   * Elevated Watchtower Turrets (Tier 1 -> Tier 20, shoot OVER compound walls!):
+   * Respects squad TurretTargetMode ('nearest' | 'strongest' | 'weakest').
    */
   private updateTurrets(dt: number): void {
     if (!this.turretsEnabled) return;
@@ -1982,16 +2337,25 @@ export class ZombieSiegeSimulation {
         continue;
       }
 
-      const range = t.level === 3 ? 650 : t.level === 2 ? 550 : 460;
+      const range = Math.round(470 * Math.max(1, this.layout.scale * 0.92) + (t.level - 1) * 32);
       let bestZ: SimZombie | null = null;
       let bestScore = Infinity;
+
       for (let i = 0; i < this.zombies.length; i++) {
         const z = this.zombies[i];
+        if (z.hp <= 0.5) continue;
         const d = Math.hypot(z.x - t.x, z.y - t.y);
         if (d > range) continue;
-        // Prioritize dangerous zombies and zombies closest to breaching
-        const prio = z.k === 'exploder' ? 0.72 : z.k === 'charger' ? 0.8 : z.k === 'juggernaut' ? 0.85 : 1.0;
-        const score = d * prio;
+
+        let score = d;
+        if (this.turretTargetMode === 'strongest') {
+          score = -z.hp + d * 0.05;
+        } else if (this.turretTargetMode === 'weakest') {
+          score = z.hp + d * 0.05;
+        } else {
+          const prio = z.k === 'exploder' ? 0.72 : z.k === 'charger' ? 0.8 : z.k === 'juggernaut' ? 0.85 : 1.0;
+          score = d * prio;
+        }
         if (score < bestScore) {
           bestScore = score;
           bestZ = z;
@@ -1999,9 +2363,9 @@ export class ZombieSiegeSimulation {
       }
       if (!bestZ) continue;
 
-      // Slight lead prediction for crisp high-altitude shots
       const dist = Math.hypot(bestZ.x - t.x, bestZ.y - t.y);
-      const projSpd = t.level === 3 ? 980 : 1220;
+      const isMortar = t.level >= 3;
+      const projSpd = isMortar ? 1040 : 1260;
       const leadT = Math.min(0.22, dist / projSpd);
       const aimX = bestZ.x + bestZ.vx * leadT;
       const aimY = bestZ.y + bestZ.vy * leadT;
@@ -2010,46 +2374,71 @@ export class ZombieSiegeSimulation {
       t.tx = Math.round(bestZ.x);
       t.ty = Math.round(bestZ.y);
       t.lockTimer = 0.45;
-      t.fireCd = t.level === 3 ? 0.24 : t.level === 2 ? 0.16 : 0.23;
+      t.fireCd = Math.max(0.085, 0.24 - (t.level - 1) * 0.0085);
       t.ammo = Math.max(0, t.ammo - 1);
 
-      if (this.projs.length < MAX_PROJECTILES) {
-        const mx = t.x + Math.cos(t.aim) * 24;
-        const my = t.y + Math.sin(t.aim) * 24;
-        const isMk3 = t.level === 3;
+      const dmg = Math.round(24 * Math.pow(1.25, t.level - 1) * instaMul);
+      const pierce = t.level >= 2 ? 1 + Math.floor(t.level / 3) : 0;
+      const aoe = isMortar ? Math.min(130, 58 + (t.level - 2) * 5) : 0;
+      const burn = isMortar ? Math.round(18 * Math.pow(1.2, t.level - 3)) : 0;
+      const col =
+        t.level >= 15
+          ? '#FACC15'
+          : t.level >= 10
+            ? '#FB7185'
+            : t.level >= 6
+              ? '#C084FC'
+              : t.level >= 3
+                ? '#F59E0B'
+                : t.level === 2
+                  ? '#34D399'
+                  : '#38BDF8';
+
+      // Twin-volley bursts unlock at Mk 10+!
+      const shots = t.level >= 10 ? 2 : 1;
+      for (let s = 0; s < shots; s++) {
+        if (this.projs.length >= MAX_PROJECTILES) break;
+        const spread = shots > 1 ? (s === 0 ? -0.05 : 0.05) : 0;
+        const ang = t.aim + spread;
+        const mx = t.x + Math.cos(ang) * 24;
+        const my = t.y + Math.sin(ang) * 24;
         this.projs.push({
           id: this.nextEntityId++,
           ownerId: t.ownerId,
           fromZombie: false,
-          elevated: true, // Elevated Watchtower shoots OVER all walls!
-          kind: isMk3 ? 'turret_rocket' : 'turret',
+          elevated: true, // Always shoots OVER walls!
+          kind: isMortar ? 'turret_rocket' : 'turret',
           x: mx,
           y: my,
-          vx: Math.cos(t.aim) * projSpd,
-          vy: Math.sin(t.aim) * projSpd,
-          damage: (isMk3 ? 52 : t.level === 2 ? 32 : 24) * instaMul,
-          knockback: isMk3 ? 95 : 40,
-          pierceLeft: t.level === 2 ? 2 : 0,
-          burnDps: isMk3 ? 22 : 0,
-          aoeRadius: isMk3 ? 68 : 0,
-          life: 0.78,
-          color: isMk3 ? '#F59E0B' : t.level === 2 ? '#34D399' : '#38BDF8',
+          vx: Math.cos(ang) * projSpd,
+          vy: Math.sin(ang) * projSpd,
+          damage: dmg,
+          knockback: isMortar ? 95 : 42,
+          pierceLeft: pierce,
+          burnDps: burn,
+          aoeRadius: aoe,
+          life: 0.9 * Math.max(1, this.layout.scale * 0.92),
+          color: col,
+          isCrit: false,
           hitIds: new Set<number>()
         });
-        this.pushFx({ t: 'muzzle', x: mx, y: my, c: isMk3 ? '#F59E0B' : '#38BDF8' });
-        this.pushFx({ t: 'sfx', k: 'turret' });
       }
+      this.pushFx({ t: 'muzzle', x: t.x + Math.cos(t.aim) * 24, y: t.y + Math.sin(t.aim) * 24, c: col });
+      this.pushFx({ t: 'sfx', k: 'turret' });
     }
   }
 
   private updateProjectiles(dt: number): void {
+    const W = this.layout.arenaW;
+    const H = this.layout.arenaH;
+
     for (let i = this.projs.length - 1; i >= 0; i--) {
       const pr = this.projs[i];
       pr.life -= dt;
       pr.x += pr.vx * dt;
       pr.y += pr.vy * dt;
 
-      if (pr.life <= 0 || pr.x < 0 || pr.x > ARENA_W || pr.y < 0 || pr.y > ARENA_H) {
+      if (pr.life <= 0 || pr.x < 0 || pr.x > W || pr.y < 0 || pr.y > H) {
         if (pr.fromZombie && pr.kind === 'acid') {
           this.spawnAcidPool(pr.x, pr.y);
         }
@@ -2057,10 +2446,9 @@ export class ZombieSiegeSimulation {
         continue;
       }
 
-      // Ground projectiles are stopped by solid concrete walls; Elevated Watchtower rounds fly OVER walls!
       if (!pr.elevated) {
         let hitWall = false;
-        for (const w of WALL_RECTS) {
+        for (const w of this.layout.walls) {
           if (pr.x >= w.x && pr.x <= w.x + w.w && pr.y >= w.y && pr.y <= w.y + w.h) {
             hitWall = true;
             break;
@@ -2076,7 +2464,7 @@ export class ZombieSiegeSimulation {
       if (pr.fromZombie) {
         let hitPlayer = false;
         for (const p of this.players.values()) {
-          if (p.dead) continue;
+          if (p.dead || p.disconnected) continue;
           if (Math.hypot(p.x - pr.x, p.y - pr.y) <= PLAYER_RADIUS + 8) {
             this.damagePlayer(p, pr.damage);
             this.spawnAcidPool(pr.x, pr.y);
@@ -2090,21 +2478,20 @@ export class ZombieSiegeSimulation {
         continue;
       }
 
-      // Player / Elevated Watchtower projectile vs zombies via spatial grid
-      const cx = clamp(Math.floor(pr.x / GRID_CELL), 0, GRID_COLS - 1);
-      const cy = clamp(Math.floor(pr.y / GRID_CELL), 0, GRID_ROWS - 1);
+      const cx = clamp(Math.floor(pr.x / GRID_CELL), 0, this.gridCols - 1);
+      const cy = clamp(Math.floor(pr.y / GRID_CELL), 0, this.gridRows - 1);
       let consumed = false;
 
       for (let oy = -1; oy <= 1 && !consumed; oy++) {
         const ny = cy + oy;
-        if (ny < 0 || ny >= GRID_ROWS) continue;
+        if (ny < 0 || ny >= this.gridRows) continue;
         for (let ox = -1; ox <= 1 && !consumed; ox++) {
           const nx = cx + ox;
-          if (nx < 0 || nx >= GRID_COLS) continue;
-          const bucket = this.gridBuckets[ny * GRID_COLS + nx];
+          if (nx < 0 || nx >= this.gridCols) continue;
+          const bucket = this.gridBuckets[ny * this.gridCols + nx];
           for (let b = 0; b < bucket.length; b++) {
             const z = bucket[b];
-            if (z.hp <= 0 || pr.hitIds.has(z.id)) continue;
+            if (z.hp <= 0.5 || pr.hitIds.has(z.id)) continue;
             const hitR = z.r + (pr.kind === 'plasma' || pr.kind === 'turret_rocket' ? 14 : 7);
             if (Math.hypot(z.x - pr.x, z.y - pr.y) <= hitR) {
               pr.hitIds.add(z.id);
@@ -2115,7 +2502,8 @@ export class ZombieSiegeSimulation {
                 pr.ownerId,
                 (pr.vx / spd) * pr.knockback,
                 (pr.vy / spd) * pr.knockback,
-                pr.burnDps
+                pr.burnDps,
+                pr.isCrit
               );
 
               if (pr.aoeRadius > 0) {
@@ -2124,12 +2512,12 @@ export class ZombieSiegeSimulation {
                   x: pr.x,
                   y: pr.y,
                   r: pr.aoeRadius,
-                  c: pr.kind === 'turret_rocket' ? '#F59E0B' : '#FB7185'
+                  c: pr.kind === 'turret_rocket' ? pr.color : '#FB7185'
                 });
                 const splashTargets: SimZombie[] = [];
                 for (let k = 0; k < this.zombies.length; k++) {
                   const oz = this.zombies[k];
-                  if (oz.id !== z.id && oz.hp > 0 && Math.hypot(oz.x - pr.x, oz.y - pr.y) <= pr.aoeRadius) {
+                  if (oz.id !== z.id && oz.hp > 0.5 && Math.hypot(oz.x - pr.x, oz.y - pr.y) <= pr.aoeRadius) {
                     splashTargets.push(oz);
                   }
                 }
@@ -2157,31 +2545,32 @@ export class ZombieSiegeSimulation {
 
   private updateGrenades(dt: number): void {
     const instaMul = this.instaKillTimer > 0 ? 3 : 1;
+    const waveScale = 1 + (this.wave - 1) * 0.14;
     for (let i = this.grenades.length - 1; i >= 0; i--) {
       const g = this.grenades[i];
       g.t += dt;
-      if (g.t < 0) continue; // Staggered airstrike delay
+      if (g.t < 0) continue;
       const flyFrac = Math.min(1, g.t / g.flightDur);
       g.x = g.sx + (g.tx - g.sx) * flyFrac;
       g.y = g.sy + (g.ty - g.sy) * flyFrac;
 
       if (g.t >= g.fuseDur) {
-        const blastR = 142;
+        const blastR = 146;
         this.pushFx({ t: 'explode', x: g.x, y: g.y, r: blastR, c: '#FF6B2B' });
         this.pushFx({ t: 'sfx', k: 'explode' });
 
         const victims: SimZombie[] = [];
         for (let k = 0; k < this.zombies.length; k++) {
           const z = this.zombies[k];
-          if (z.hp > 0 && Math.hypot(z.x - g.x, z.y - g.y) <= blastR + z.r) {
+          if (z.hp > 0.5 && Math.hypot(z.x - g.x, z.y - g.y) <= blastR + z.r) {
             victims.push(z);
           }
         }
         for (const z of victims) {
           const d = Math.hypot(z.x - g.x, z.y - g.y) || 1;
           const falloff = Math.max(0.45, 1 - d / (blastR * 1.45));
-          const dmg = Math.round(215 * falloff * instaMul);
-          this.damageZombie(z, dmg, g.ownerId, ((z.x - g.x) / d) * 240, ((z.y - g.y) / d) * 240, 18);
+          const dmg = Math.round(230 * waveScale * falloff * instaMul);
+          this.damageZombie(z, dmg, g.ownerId, ((z.x - g.x) / d) * 240, ((z.y - g.y) / d) * 240, 22);
         }
 
         this.grenades.splice(i, 1);
@@ -2191,6 +2580,7 @@ export class ZombieSiegeSimulation {
 
   private updateMines(dt: number): void {
     const instaMul = this.instaKillTimer > 0 ? 3 : 1;
+    const waveScale = 1 + (this.wave - 1) * 0.14;
     for (let i = this.mines.length - 1; i >= 0; i--) {
       const m = this.mines[i];
       if (m.armTimer > 0) {
@@ -2201,27 +2591,34 @@ export class ZombieSiegeSimulation {
       let triggered = false;
       for (let k = 0; k < this.zombies.length; k++) {
         const z = this.zombies[k];
-        if (z.hp > 0 && Math.hypot(z.x - m.x, z.y - m.y) <= z.r + 24) {
+        if (z.hp > 0.5 && Math.hypot(z.x - m.x, z.y - m.y) <= z.r + 24) {
           triggered = true;
           break;
         }
       }
       if (!triggered) continue;
 
-      const blastR = 128;
+      const blastR = 132;
       this.pushFx({ t: 'explode', x: m.x, y: m.y, r: blastR, c: '#38BDF8' });
       this.pushFx({ t: 'sfx', k: 'explode' });
 
       const victims: SimZombie[] = [];
       for (let k = 0; k < this.zombies.length; k++) {
         const z = this.zombies[k];
-        if (z.hp > 0 && Math.hypot(z.x - m.x, z.y - m.y) <= blastR + z.r) {
+        if (z.hp > 0.5 && Math.hypot(z.x - m.x, z.y - m.y) <= blastR + z.r) {
           victims.push(z);
         }
       }
       for (const z of victims) {
         const d = Math.hypot(z.x - m.x, z.y - m.y) || 1;
-        this.damageZombie(z, Math.round(240 * instaMul), m.ownerId, ((z.x - m.x) / d) * 220, ((z.y - m.y) / d) * 220, 0);
+        this.damageZombie(
+          z,
+          Math.round(260 * waveScale * instaMul),
+          m.ownerId,
+          ((z.x - m.x) / d) * 220,
+          ((z.y - m.y) / d) * 220,
+          0
+        );
       }
       this.mines.splice(i, 1);
     }
@@ -2236,14 +2633,14 @@ export class ZombieSiegeSimulation {
         continue;
       }
 
-      // Gentle magnetic pull toward nearby living players
       let collector: SimPlayer | null = null;
       for (const p of this.players.values()) {
         if (p.dead || p.downed) continue;
+        const magnetR = 120 + p.perkGreed * 22;
         const d = Math.hypot(p.x - pk.x, p.y - pk.y);
-        if (d < 120 && d > 1) {
-          pk.x += ((p.x - pk.x) / d) * 220 * dt;
-          pk.y += ((p.y - pk.y) / d) * 220 * dt;
+        if (d < magnetR && d > 1) {
+          pk.x += ((p.x - pk.x) / d) * (240 + p.perkGreed * 15) * dt;
+          pk.y += ((p.y - pk.y) / d) * (240 + p.perkGreed * 15) * dt;
         }
         if (d <= PLAYER_RADIUS + 20) {
           collector = p;
@@ -2265,9 +2662,10 @@ export class ZombieSiegeSimulation {
       for (const p of this.players.values()) {
         if (p.dead) continue;
         for (const w of p.owned) {
-          const def = WEAPON_DEFS[w];
-          p.magMap[w] = getWeaponMagSize(w, p.lvls[w] || 1);
-          if (def.maxReserve > 0) p.reserveMap[w] = def.maxReserve;
+          const lvl = p.lvls[w] || 1;
+          p.magMap[w] = getWeaponMagSize(w, lvl);
+          const maxRes = getWeaponMaxReserve(w, lvl);
+          if (maxRes > 0) p.reserveMap[w] = maxRes;
         }
         p.frags = Math.min(MAX_FRAGS, p.frags + 1);
       }
@@ -2282,10 +2680,11 @@ export class ZombieSiegeSimulation {
       this.setBanner('INSTA-KILL OVERDRIVE (10s)!', 2.8);
       this.pushFx({ t: 'text', x: pk.x, y: pk.y - 24, txt: 'INSTA-KILL!', c: '#FB7185' });
     } else if (pk.k === 'medkit') {
-      collector.hp = Math.min(collector.maxHp, collector.hp + 50);
-      this.pushFx({ t: 'text', x: pk.x, y: pk.y - 24, txt: '+50 HP', c: '#34D399' });
+      const heal = Math.round(collector.maxHp * 0.45);
+      collector.hp = Math.min(collector.maxHp, collector.hp + heal);
+      this.pushFx({ t: 'text', x: pk.x, y: pk.y - 24, txt: `+${heal} HP`, c: '#34D399' });
     } else if (pk.k === 'nuke') {
-      this.pushFx({ t: 'nuke', x: pk.x, y: pk.y, r: 900, c: '#F59E0B' });
+      this.pushFx({ t: 'nuke', x: pk.x, y: pk.y, r: Math.round(900 * this.layout.scale), c: '#F59E0B' });
       const survivors: SimZombie[] = [];
       for (const z of this.zombies) {
         if (z.k === 'juggernaut') {
@@ -2299,9 +2698,9 @@ export class ZombieSiegeSimulation {
       }
       this.zombies = survivors;
       for (const p of this.players.values()) {
-        if (!p.dead) p.cash += 150;
+        if (!p.dead) p.cash += Math.round(180 * (1 + p.perkGreed * 0.15));
       }
-      this.setBanner('TACTICAL AIRSTRIKE — HORDE VAPORIZED (+$150)!', 3.4);
+      this.setBanner('TACTICAL AIRSTRIKE — HORDE VAPORIZED (+$180)!', 3.4);
     }
   }
 
@@ -2311,8 +2710,8 @@ export class ZombieSiegeSimulation {
     }
     this.pools.push({
       id: this.nextEntityId++,
-      x: clamp(x, 30, ARENA_W - 30),
-      y: clamp(y, 30, ARENA_H - 30),
+      x: clamp(x, 30, this.layout.arenaW - 30),
+      y: clamp(y, 30, this.layout.arenaH - 30),
       r: 42,
       t: 4.5,
       dmgCd: 0.25
@@ -2341,6 +2740,7 @@ export class ZombieSiegeSimulation {
   }
 
   buildSnapshot(flushFx = true): HostSnapshotPacket {
+    this.sweepDeadZombies();
     const fx = flushFx ? this.fxQueue.splice(0, this.fxQueue.length) : [];
     return {
       tag: 'lf18',
@@ -2350,6 +2750,11 @@ export class ZombieSiegeSimulation {
       mode: this.mode,
       difficulty: this.difficulty,
       turretsEnabled: this.turretsEnabled,
+      baseScale: this.baseScale,
+      areaLevel: this.areaLevel,
+      arenaW: this.layout.arenaW,
+      arenaH: this.layout.arenaH,
+      turretTargetMode: this.turretTargetMode,
       phase: this.phase,
       wave: this.wave,
       maxWaves: this.maxWaves,
@@ -2366,6 +2771,7 @@ export class ZombieSiegeSimulation {
         name: p.name,
         color: p.color,
         isBot: p.isBot,
+        off: p.disconnected ? 1 : undefined,
         x: Math.round(p.x),
         y: Math.round(p.y),
         aim: Math.round(p.aim * 100) / 100,
@@ -2383,6 +2789,9 @@ export class ZombieSiegeSimulation {
         mines: p.mines,
         perkJugg: p.perkJugg,
         perkSpeed: p.perkSpeed,
+        perkCrit: p.perkCrit,
+        perkGreed: p.perkGreed,
+        cos: { ...p.cos },
         weap: p.weap,
         owned: WEAPON_ORDER.filter((w) => p.owned.has(w)),
         lvls: { ...p.lvls },
@@ -2399,7 +2808,7 @@ export class ZombieSiegeSimulation {
         x: Math.round(z.x),
         y: Math.round(z.y),
         a: Math.round(z.a * 10) / 10,
-        hp: Math.round(z.hp),
+        hp: Math.max(1, Math.ceil(z.hp)),
         mhp: z.maxHp,
         burn: z.burnTimer > 0 ? 1 : 0,
         tele: Math.round(z.slamTele * 100) / 100,

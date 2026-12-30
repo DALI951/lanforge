@@ -78,6 +78,7 @@ export class StrikeEngine {
 
   private nextId = 1;
   private snapSeq = 0;
+  private hasReceivedSnap = false;
   private netAccum = 0;
   private footstepAccum = 0;
   private noHumanTimer = 0;
@@ -157,7 +158,8 @@ export class StrikeEngine {
       name: string,
       team: TeamSide,
       isBot: boolean,
-      avatarColor: string
+      avatarColor: string,
+      disconnected = false
     ) => {
       const defPistol: WeaponId = team === 'T' ? 'glock' : 'usp';
       const p: PlayerState = {
@@ -165,6 +167,7 @@ export class StrikeEngine {
         name,
         team,
         isBot,
+        disconnected,
         avatarColor,
         x: 12,
         y: 12,
@@ -233,7 +236,7 @@ export class StrikeEngine {
           }
         }
       }
-      addPlayer(rp.id, rp.name, team, rp.isBot, rp.avatarColor);
+      addPlayer(rp.id, rp.name, team, rp.isBot, rp.avatarColor, !rp.isBot && Boolean(rp.disconnected));
     }
 
     // Auto-fill smart bots so solo/small rooms are immediately full 5v5 or 8P FFA!
@@ -261,6 +264,24 @@ export class StrikeEngine {
     }
 
     this.players = list;
+  }
+
+  public syncRoster(lobbyPlayers: LobbyPlayer[]): void {
+    const byId = new Map(lobbyPlayers.map((lp) => [lp.id, lp]));
+    for (const p of this.players) {
+      if (p.isBot) continue;
+      const lp = byId.get(p.id);
+      const nowDisconnected = !lp || Boolean(lp.disconnected);
+      p.disconnected = nowDisconnected;
+      if (nowDisconnected) {
+        this.remoteUseFlags.set(p.id, false);
+        p.vx = 0;
+        p.vy = 0;
+      } else if (lp) {
+        p.name = lp.name;
+        p.avatarColor = lp.avatarColor;
+      }
+    }
   }
 
   public getSelf(): PlayerState | undefined {
@@ -337,11 +358,13 @@ export class StrikeEngine {
       else ffaIdx++;
     }
 
-    // Assign C4 in Bomb Defusal
+    // Assign C4 in Bomb Defusal (prefer a connected human T over offline players)
     if (isDefusal) {
       const tPlayers = this.players.filter((p) => p.team === 'T');
-      const humanT = tPlayers.find((p) => !p.isBot);
-      const carrier = humanT || tPlayers[Math.floor(Math.random() * tPlayers.length)];
+      const connectedHumanT = tPlayers.find((p) => !p.isBot && !p.disconnected);
+      const connectedT = tPlayers.filter((p) => !p.disconnected);
+      const pool = connectedT.length > 0 ? connectedT : tPlayers;
+      const carrier = connectedHumanT || pool[Math.floor(Math.random() * pool.length)];
       if (carrier) {
         carrier.hasBomb = true;
         this.bomb.status = 'carried';
@@ -583,7 +606,7 @@ export class StrikeEngine {
 
     // 1. Local player movement prediction + keyboard look fallback
     const self = this.getSelf();
-    if (self && self.alive && this.phase !== 'matchOver') {
+    if (self && self.alive && this.phase !== 'matchOver' && (this.isHost || this.hasReceivedSnap)) {
       if (this.input.turnLeft) self.yaw = normalizeAngle(self.yaw - 2.35 * safeDt);
       if (this.input.turnRight) self.yaw = normalizeAngle(self.yaw + 2.35 * safeDt);
 
@@ -631,7 +654,7 @@ export class StrikeEngine {
       this.netAccum = 0;
       if (this.isHost) {
         this.broadcastSnapshot();
-      } else if (self) {
+      } else if (self && this.hasReceivedSnap) {
         this.sendNet({
           t: 's16-input',
           x: Math.round(self.x * 100) / 100,
@@ -941,7 +964,7 @@ export class StrikeEngine {
     let hasHuman = false;
     let aliveHumans = 0;
     for (const p of this.players) {
-      if (!p.isBot) {
+      if (!p.isBot && !p.disconnected) {
         hasHuman = true;
         if (p.alive) aliveHumans++;
       }
@@ -2089,6 +2112,8 @@ export class StrikeEngine {
     // Client-side packet handling
     if (pkt.t === 's16-snap') {
       if (pkt.seq < this.snapSeq) return;
+      const isFirstSnap = !this.hasReceivedSnap;
+      this.hasReceivedSnap = true;
       this.snapSeq = pkt.seq;
       const prevRound = this.roundNumber;
       this.phase = pkt.phase;
@@ -2206,18 +2231,43 @@ export class StrikeEngine {
           }
 
           if (p.id === this.selfId) {
-            if (tookDamage) p.hurtFlash = 0.75;
-            // Snap self on round reset or respawn or major desync
-            if (prevRound !== this.roundNumber || (wasDead && sp.al) || Math.hypot(p.x - sp.x, p.y - sp.y) > 2.2) {
+            if (tookDamage && !isFirstSnap) p.hurtFlash = 0.75;
+            // Force-snap on first snapshot (rejoin/join), round reset, respawn, or major desync
+            if (
+              isFirstSnap ||
+              prevRound !== this.roundNumber ||
+              (wasDead && sp.al) ||
+              Math.hypot(p.x - sp.x, p.y - sp.y) > 2.2
+            ) {
+              p.x = sp.x;
+              p.y = sp.y;
+              p.z = sp.z;
+              p.vx = 0;
+              p.vy = 0;
+              p.vz = 0;
+              p.yaw = sp.yw;
+              if (isFirstSnap) {
+                p.pitch = sp.pt;
+                p.crouch = sp.cr;
+                p.walking = sp.wk;
+                p.scopeLevel = sp.sl;
+              }
+            }
+          } else {
+            p.name = sp.n;
+            p.team = sp.tm;
+            p.isBot = sp.b;
+            p.avatarColor = sp.c;
+            p.crouch = sp.cr;
+            p.walking = sp.wk;
+            p.scopeLevel = sp.sl;
+            if (isFirstSnap) {
               p.x = sp.x;
               p.y = sp.y;
               p.z = sp.z;
               p.yaw = sp.yw;
+              p.pitch = sp.pt;
             }
-          } else {
-            p.crouch = sp.cr;
-            p.walking = sp.wk;
-            p.scopeLevel = sp.sl;
             this.remoteTargets.set(p.id, { x: sp.x, y: sp.y, z: sp.z, yaw: sp.yw, pitch: sp.pt });
           }
         }

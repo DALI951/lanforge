@@ -156,6 +156,10 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   useEffect(() => {
     if (!window.lanforge?.lan?.onGamePacket) return;
 
+    let gotFirstSnap = false;
+    let gotSketchSync = false;
+    let gotSecretWord = false;
+
     const unsub = window.lanforge.lan.onGamePacket(({ fromId, fromName, payload }) => {
       if (!payload || typeof payload !== 'object') return;
       const pkt = payload as PartyGamePacket;
@@ -172,6 +176,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       // Host-authoritative downstream broadcasts handled by EVERYONE (including Host UI)
       switch (pkt.t) {
         case 'h:snap': {
+          gotFirstSnap = true;
           const next = pkt.state;
           if (next.roundNumber !== prevRoundNumRef.current) {
             prevRoundNumRef.current = next.roundNumber;
@@ -190,6 +195,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         }
         case 'h:secret-word': {
           if (pkt.artistId === selfId) {
+            gotSecretWord = true;
             setSecretWord(pkt.word);
           }
           break;
@@ -217,6 +223,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         }
         case 'h:sketch-sync': {
           if (!pkt.targetId || pkt.targetId === selfId) {
+            gotSketchSync = true;
             if (canvasRef.current) {
               canvasRef.current.replaceOps(pkt.ops);
             } else {
@@ -237,12 +244,42 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       }
     });
 
-    // Request initial state & canvas sync when joining as non-host client
+    // Request initial state & canvas sync AFTER onGamePacket is subscribed, retrying every 700ms
+    // until first h:snap arrives (plus h:sketch-sync / h:secret-word if joining mid-Sketch round!)
+    let retryTimer: number | null = null;
     if (!room.isHost) {
       sendRawPacket({ v: 1, t: 'c:hello' });
+      retryTimer = window.setInterval(() => {
+        const snap = snapshotRef.current;
+        const needsSketchSync = Boolean(
+          snap &&
+            snap.roundType === 'sketch' &&
+            (snap.phase === 'active' || snap.phase === 'reveal') &&
+            snap.opsCount > 0 &&
+            !gotSketchSync
+        );
+        const needsSecretWord = Boolean(
+          snap &&
+            snap.roundType === 'sketch' &&
+            snap.phase === 'active' &&
+            snap.sketch?.artistId === selfId &&
+            !gotSecretWord
+        );
+        if (gotFirstSnap && !needsSketchSync && !needsSecretWord) {
+          if (retryTimer !== null) {
+            window.clearInterval(retryTimer);
+            retryTimer = null;
+          }
+          return;
+        }
+        sendRawPacket({ v: 1, t: 'c:hello' });
+      }, 700);
     }
 
-    return unsub;
+    return () => {
+      if (retryTimer !== null) window.clearInterval(retryTimer);
+      unsub();
+    };
   }, [room.isHost, selfId, sendRawPacket, pushFloatingReaction]);
 
   // Throttled countdown interpolation (~12-15Hz, zero 60Hz React re-render churn!)

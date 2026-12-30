@@ -159,6 +159,7 @@ export interface PlayerMeta {
   isBot: boolean;
   isHost: boolean;
   isPracticeBot?: boolean;
+  disconnected?: boolean;
 }
 
 export interface BallState {

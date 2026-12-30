@@ -133,6 +133,7 @@ export class SkyFallSimulation {
         color: p.avatarColor || BOT_PROFILES[index % BOT_PROFILES.length].color,
         badge: p.avatarBadge || p.name.slice(0, 2).toUpperCase(),
         isBot: p.isBot,
+        disconnected: !p.isBot && Boolean(p.disconnected),
         x: 0,
         y: 0,
         z: 0,
@@ -185,6 +186,7 @@ export class SkyFallSimulation {
         color: profile.color,
         badge: profile.badge,
         isBot: true,
+        disconnected: false,
         x: 0,
         y: 0,
         z: 0,
@@ -215,6 +217,36 @@ export class SkyFallSimulation {
     }
 
     this.players = roster;
+  }
+
+  public syncRoster(lobbyPlayers: LobbyPlayer[]): void {
+    const byId = new Map(lobbyPlayers.map((lp) => [lp.id, lp]));
+    const existingIds = new Set(this.players.map((p) => p.id));
+
+    for (const p of this.players) {
+      if (p.isBot) continue;
+      const lp = byId.get(p.id);
+      const wasDisconnected = Boolean(p.disconnected);
+      const nowDisconnected = !lp || Boolean(lp.disconnected);
+      p.disconnected = nowDisconnected;
+      if (nowDisconnected) {
+        // Zero stale input while offline; preserve crowns, scores, stats, and position
+        this.remoteInputs.set(p.id, 0);
+      } else if (lp) {
+        p.name = lp.name;
+        if (wasDisconnected) {
+          // Force immediate full 381-tile keyframe on next snapshot for the rejoining client
+          this.forceFullTileSync = true;
+        }
+      }
+    }
+
+    // If any newly-joined human appears in lobbyPlayers, force immediate full tile sync too
+    for (const lp of lobbyPlayers) {
+      if (!lp.isBot && !lp.disconnected && !existingIds.has(lp.id)) {
+        this.forceFullTileSync = true;
+      }
+    }
   }
 
   public setInput(playerId: string, mask: number): void {

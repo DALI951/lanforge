@@ -135,6 +135,7 @@ export class LightCycleSimulation {
   private inputs = new Map<string, PlayerInputState>();
   private lastAppliedDirSeq = new Map<string, number>();
   private lastAppliedJumpSeq = new Map<string, number>();
+  private disconnectedIds = new Set<string>();
   private botThinkTimers: number[] = [];
   private sentVertexCursor: number[] = [];
   private snapSeq = 0;
@@ -153,6 +154,7 @@ export class LightCycleSimulation {
     requestedAutoBots: number | null = null
   ) {
     this.basePlayers = [...players];
+    this.disconnectedIds = new Set(players.filter((p) => p.disconnected).map((p) => p.id));
     this.modeRaw = modeRaw;
     this.rawSettings = { ...rawSettings };
     this.requestedAutoBots = requestedAutoBots;
@@ -218,7 +220,10 @@ export class LightCycleSimulation {
     rawSettings?: Record<string, string | number | boolean>,
     requestedAutoBots?: number | null
   ): void {
-    if (players) this.basePlayers = [...players];
+    if (players) {
+      this.basePlayers = [...players];
+      this.disconnectedIds = new Set(players.filter((p) => p.disconnected).map((p) => p.id));
+    }
     if (modeRaw !== undefined) this.modeRaw = modeRaw;
     if (rawSettings !== undefined) this.rawSettings = { ...rawSettings };
     if (requestedAutoBots !== undefined) this.requestedAutoBots = requestedAutoBots;
@@ -226,7 +231,51 @@ export class LightCycleSimulation {
   }
 
   updateRosterPlayers(players: LobbyPlayer[]): void {
-    this.basePlayers = [...players];
+    // Merge incoming players while NEVER removing existing match participants so startNextRound preserves all scores/wins/stats
+    const incomingById = new Map(players.map((p) => [p.id, p]));
+    const merged: LobbyPlayer[] = [];
+    const seen = new Set<string>();
+
+    for (const existing of this.basePlayers) {
+      seen.add(existing.id);
+      const inc = incomingById.get(existing.id);
+      const wasDisc = this.disconnectedIds.has(existing.id) || Boolean(existing.disconnected);
+      if (inc) {
+        const nowDisc = Boolean(inc.disconnected);
+        if (nowDisc) {
+          this.disconnectedIds.add(existing.id);
+          this.inputs.delete(existing.id);
+          this.lastAppliedDirSeq.set(existing.id, 0);
+          this.lastAppliedJumpSeq.set(existing.id, 0);
+        } else {
+          this.disconnectedIds.delete(existing.id);
+          if (wasDisc) {
+            // Rejoined! Reset sequence trackers so client's restarted dirSeq/jumpSeq (0 -> 1) work cleanly
+            this.inputs.delete(existing.id);
+            this.lastAppliedDirSeq.set(existing.id, 0);
+            this.lastAppliedJumpSeq.set(existing.id, 0);
+          }
+        }
+        merged.push({ ...existing, ...inc, disconnected: nowDisc });
+      } else {
+        this.disconnectedIds.add(existing.id);
+        this.inputs.delete(existing.id);
+        this.lastAppliedDirSeq.set(existing.id, 0);
+        this.lastAppliedJumpSeq.set(existing.id, 0);
+        merged.push({ ...existing, disconnected: true });
+      }
+    }
+
+    for (const inc of players) {
+      if (!seen.has(inc.id)) {
+        seen.add(inc.id);
+        if (inc.disconnected) this.disconnectedIds.add(inc.id);
+        else this.disconnectedIds.delete(inc.id);
+        merged.push({ ...inc, disconnected: Boolean(inc.disconnected) });
+      }
+    }
+
+    this.basePlayers = merged;
   }
 
   startNextRound(): void {
@@ -691,11 +740,21 @@ export class LightCycleSimulation {
   }
 
   private applyHumanInput(cycle: CycleState, allowCountdownTurn: boolean): void {
+    if (this.disconnectedIds.has(cycle.id)) {
+      cycle.boosting = false;
+      return;
+    }
     const inp = this.inputs.get(cycle.id);
     if (!inp) return;
 
     const prevDirSeq = this.lastAppliedDirSeq.get(cycle.id) ?? -1;
-    if (inp.dir !== null && inp.dirSeq !== prevDirSeq) {
+    if (inp.dirSeq === 0) {
+      if (prevDirSeq > 0) this.lastAppliedDirSeq.set(cycle.id, 0);
+    } else if (
+      inp.dir !== null &&
+      inp.dirSeq > 0 &&
+      (inp.dirSeq > prevDirSeq || (inp.dirSeq === 1 && prevDirSeq > 1))
+    ) {
       this.lastAppliedDirSeq.set(cycle.id, inp.dirSeq);
       this.queueTurn(cycle, inp.dir);
     }
@@ -705,10 +764,16 @@ export class LightCycleSimulation {
     cycle.boosting = inp.boost && cycle.energy > 8;
 
     const prevJumpSeq = this.lastAppliedJumpSeq.get(cycle.id) ?? -1;
-    if (prevJumpSeq === -1) {
+    if (inp.jumpSeq === 0) {
+      // Never trigger an accidental Phase-Jump when jumpSeq === 0 (initial or rejoined client baseline)
+      this.lastAppliedJumpSeq.set(cycle.id, 0);
+    } else if (prevJumpSeq === -1) {
       // Seed baseline sequence on first read to avoid firing stale jump on spawn
       this.lastAppliedJumpSeq.set(cycle.id, inp.jumpSeq);
-    } else if (inp.jumpSeq !== prevJumpSeq) {
+    } else if (
+      inp.jumpSeq > 0 &&
+      (inp.jumpSeq > prevJumpSeq || (inp.jumpSeq === 1 && prevJumpSeq > 1))
+    ) {
       this.lastAppliedJumpSeq.set(cycle.id, inp.jumpSeq);
       this.tryStartPhaseJump(cycle);
     }
@@ -718,8 +783,8 @@ export class LightCycleSimulation {
     const s = this.state;
     const total = s.cycles.length;
     const alive = s.cycles.filter((c) => c.alive);
-    const humans = s.cycles.filter((c) => !c.isBot);
-    const aliveHumans = alive.filter((c) => !c.isBot);
+    const humans = s.cycles.filter((c) => !c.isBot && !this.disconnectedIds.has(c.id));
+    const aliveHumans = alive.filter((c) => !c.isBot && !this.disconnectedIds.has(c.id));
     const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
 
     // Pure solo free-ride mode (0 bots): restart cleanly only when player shatters

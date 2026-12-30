@@ -248,6 +248,8 @@ export interface TankEntity {
   lastFirePressed: boolean;
   lastDashPressed: boolean;
   treadAccum: number;
+  disconnected?: boolean;
+  rejoinInvulnTimer?: number;
 }
 
 export type ProjectileKind = 'shell' | 'mini' | 'spread' | 'homing' | 'rc';

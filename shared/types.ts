@@ -66,6 +66,7 @@ export interface DiscoveredRoomInfo {
   botCount: number;
   maxPlayers: number;
   status: 'lobby' | 'playing';
+  disconnectedPlayerIds?: string[];
   appVersion: string;
   depsHash: string;
   updatePort: number;
@@ -101,6 +102,7 @@ export interface LobbyPlayer {
   pingMs: number;
   appVersion: string;
   connectedAt: number;
+  disconnected?: boolean;
 }
 
 export interface LobbyChatMessage {

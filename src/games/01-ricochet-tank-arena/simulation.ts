@@ -228,13 +228,51 @@ export class TankArenaSimulation {
   }
 
   updateLobbyPlayers(players: LobbyPlayer[]): void {
-    // Allow seamless mid-match leave handling without resetting active scores
-    this.baseLobbyPlayers = [...players];
-    const currentIds = new Set(players.map((p) => p.id));
-    if (!this.isGauntletMode()) {
-      this.tanks = this.tanks.filter(
-        (t) => t.id.startsWith('solo-bot-') || t.id.startsWith('gauntlet-bot-') || currentIds.has(t.id)
-      );
+    // Merge incoming lobby roster without EVER dropping existing match participants or tanks
+    const incomingById = new Map(players.map((p) => [p.id, p]));
+    const mergedBase: LobbyPlayer[] = [];
+    const seen = new Set<string>();
+
+    for (const prev of this.baseLobbyPlayers) {
+      seen.add(prev.id);
+      const inc = incomingById.get(prev.id);
+      if (inc) {
+        mergedBase.push({ ...prev, ...inc, disconnected: Boolean(inc.disconnected) });
+      } else {
+        mergedBase.push({ ...prev, disconnected: true });
+      }
+    }
+    for (const inc of players) {
+      if (!seen.has(inc.id)) {
+        seen.add(inc.id);
+        mergedBase.push({ ...inc, disconnected: Boolean(inc.disconnected) });
+      }
+    }
+    this.baseLobbyPlayers = mergedBase;
+
+    // Update disconnected flags in-place on existing match tanks (NEVER delete!)
+    for (const t of this.tanks) {
+      if (t.id.startsWith('solo-bot-') || t.id.startsWith('gauntlet-bot-')) continue;
+      const lp = incomingById.get(t.id);
+      const wasDisconnected = Boolean(t.disconnected);
+      const nowDisconnected = lp ? Boolean(lp.disconnected) : true;
+      t.disconnected = nowDisconnected;
+      if (lp) {
+        t.name = lp.name;
+      }
+      if (nowDisconnected) {
+        this.inputs.delete(t.id);
+        t.vx = 0;
+        t.vy = 0;
+        t.lastFirePressed = false;
+        t.lastDashPressed = false;
+      } else if (wasDisconnected && !nowDisconnected) {
+        // Rejoined mid-match: restore full control with brief spawn-protection invulnerability
+        this.inputs.delete(t.id);
+        t.lastFirePressed = false;
+        t.lastDashPressed = false;
+        t.rejoinInvulnTimer = Math.max(t.rejoinInvulnTimer ?? 0, 2.5);
+      }
     }
   }
 
@@ -264,6 +302,7 @@ export class TankArenaSimulation {
       if (existing && !resetStats) {
         existing.team = p.team;
         existing.color = color;
+        existing.disconnected = Boolean(p.disconnected);
         nextTanks.push(existing);
       } else {
         nextTanks.push({
@@ -306,10 +345,23 @@ export class TankArenaSimulation {
           inputSeq: 0,
           lastFirePressed: false,
           lastDashPressed: false,
-          treadAccum: 0
+          treadAccum: 0,
+          disconnected: Boolean(p.disconnected),
+          rejoinInvulnTimer: 0
         });
       }
     });
+
+    // Never drop any previously active non-bot tank during mid-match Gauntlet wave rebuilds
+    if (!resetStats) {
+      const nextIds = new Set(nextTanks.map((t) => t.id));
+      for (const prev of this.tanks) {
+        if (!prev.isBot && !nextIds.has(prev.id)) {
+          prev.disconnected = true;
+          nextTanks.push(prev);
+        }
+      }
+    }
 
     this.tanks = nextTanks;
   }
@@ -555,6 +607,19 @@ export class TankArenaSimulation {
         t.stunTimer = Math.max(0, t.stunTimer - dt);
       }
 
+      if ((t.rejoinInvulnTimer ?? 0) > 0) {
+        t.rejoinInvulnTimer = Math.max(0, (t.rejoinInvulnTimer ?? 0) - dt);
+      }
+
+      if (t.disconnected && !t.isBot) {
+        t.vx = 0;
+        t.vy = 0;
+        t.dashTimer = 0;
+        t.lastFirePressed = false;
+        t.lastDashPressed = false;
+        continue;
+      }
+
       // Compute input (AI bot or human)
       let inp: PlayerInputState;
       if (t.isBot) {
@@ -720,7 +785,7 @@ export class TankArenaSimulation {
       }
 
       // Shrinking Sudden-Death Zone burn
-      if (this.zone.active) {
+      if (this.zone.active && (t.rejoinInvulnTimer ?? 0) <= 0) {
         const outside =
           t.x - TANK_RADIUS < this.zone.minX ||
           t.x + TANK_RADIUS > this.zone.maxX ||
@@ -957,6 +1022,7 @@ export class TankArenaSimulation {
     // Crack shields & stun rivals
     for (const other of this.tanks) {
       if (!other.alive || other.id === owner.id) continue;
+      if ((other.rejoinInvulnTimer ?? 0) > 0) continue;
       if (this.isTeamMode() && other.team === owner.team) continue;
       if (Math.hypot(other.x - owner.x, other.y - owner.y) <= EMP_RADIUS) {
         if (other.shieldHp > 0) {
@@ -1233,6 +1299,7 @@ export class TankArenaSimulation {
   /** Returns true if a Shield Dome absorbed & deflected the hit. */
   private hitTank(victim: TankEntity, killer: TankEntity | null, weapon: WeaponId, bounces: number): boolean {
     if (this.phase !== 'playing' || !victim.alive) return false;
+    if ((victim.rejoinInvulnTimer ?? 0) > 0) return false;
     if (victim.shieldHp > 0) {
       victim.shieldHp = 0;
       victim.shieldTimer = 0;
@@ -1296,9 +1363,10 @@ export class TankArenaSimulation {
 
   private checkRoundOutcome(dt: number): void {
     const aliveTanks = this.tanks.filter((t) => t.alive);
+    const aliveActiveTanks = aliveTanks.filter((t) => !t.disconnected);
 
     if (this.isGauntletMode()) {
-      const aliveHumans = aliveTanks.filter((t) => !t.isBot);
+      const aliveHumans = aliveActiveTanks.filter((t) => !t.isBot);
       const aliveBots = aliveTanks.filter((t) => t.isBot);
 
       if (aliveBots.length === 0) {
@@ -1316,7 +1384,10 @@ export class TankArenaSimulation {
       if (aliveHumans.length === 0) {
         this.phase = 'round-end';
         this.phaseTimer = ROUND_END_SEC;
-        const livesLeft = this.tanks.some((t) => !t.isBot && t.lives > 0);
+        const connectedHumans = this.tanks.filter((t) => !t.isBot && !t.disconnected);
+        const livesLeft = (connectedHumans.length > 0 ? connectedHumans : this.tanks.filter((t) => !t.isBot)).some(
+          (t) => t.lives > 0
+        );
         this.banner = {
           title: livesLeft ? 'TANK DESTROYED' : 'GAUNTLET OVER',
           subtitle: livesLeft ? 'Deploying replacement tank...' : `Survived to Wave ${this.roundNumber}`,
@@ -1327,13 +1398,13 @@ export class TankArenaSimulation {
       return;
     }
 
-    const humans = this.tanks.filter((t) => !t.isBot);
-    const aliveHumans = aliveTanks.filter((t) => !t.isBot);
-    const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
+    const connectedHumans = this.tanks.filter((t) => !t.isBot && !t.disconnected);
+    const aliveConnectedHumans = aliveActiveTanks.filter((t) => !t.isBot);
+    const allHumansEliminated = connectedHumans.length > 0 && aliveConnectedHumans.length === 0;
 
     if (this.isTeamMode()) {
-      const aliveTeamA = aliveTanks.filter((t) => t.team === 'A');
-      const aliveTeamB = aliveTanks.filter((t) => t.team === 'B');
+      const aliveTeamA = aliveActiveTanks.filter((t) => t.team === 'A');
+      const aliveTeamB = aliveActiveTanks.filter((t) => t.team === 'B');
       const aliveA = aliveTeamA.length > 0;
       const aliveB = aliveTeamB.length > 0;
       if (!aliveA || !aliveB) {
@@ -1380,12 +1451,12 @@ export class TankArenaSimulation {
       return;
     }
 
-    // Free-for-All / One-Shot Instagib
-    if (aliveTanks.length <= 1) {
+    // Free-for-All / One-Shot Instagib (treat disconnected tanks as non-blocking so suddenDeath=false never stalls)
+    if (aliveActiveTanks.length <= 1) {
       this.humanElimTimer = 0;
       this.phase = 'round-end';
       this.phaseTimer = ROUND_END_SEC;
-      const survivor = aliveTanks[0];
+      const survivor = aliveActiveTanks[0] ?? (aliveTanks.length === 1 ? aliveTanks[0] : undefined);
       if (survivor) {
         survivor.roundWins++;
       }
@@ -1404,7 +1475,7 @@ export class TankArenaSimulation {
       this.humanElimTimer += dt;
       if (this.humanElimTimer >= 0.9) {
         this.humanElimTimer = 0;
-        const leader = [...aliveTanks].sort(
+        const leader = [...aliveActiveTanks].sort(
           (a, b) => b.score - a.score || b.bankKills - a.bankKills || b.roundWins - a.roundWins
         )[0];
         if (leader) {
@@ -1429,8 +1500,9 @@ export class TankArenaSimulation {
   private checkMatchWinner(): boolean {
     if (this.isGauntletMode()) {
       const humans = this.tanks.filter((t) => !t.isBot);
+      const connectedHumans = humans.filter((t) => !t.disconnected);
       const topHuman = [...humans].sort((a, b) => b.score - a.score)[0];
-      const anyLives = humans.some((t) => t.lives > 0);
+      const anyLives = (connectedHumans.length > 0 ? connectedHumans : humans).some((t) => t.lives > 0);
       if (topHuman && topHuman.score >= this.settings.scoreLimit) {
         this.phase = 'match-end';
         this.banner = {

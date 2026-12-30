@@ -1,4 +1,4 @@
-import type { ActiveRoomState } from '@shared/types';
+import type { ActiveRoomState, LobbyPlayer } from '@shared/types';
 import { computeAiInput } from './ai';
 import { resolveCarCollisions, stepCarPhysics } from './physics';
 import { buildCupTrackList, getTrackById } from './tracks';
@@ -160,7 +160,10 @@ function buildInitialPickups(track: TrackDefinition): PickupState[] {
   }));
 }
 
-function placeCarsOnGrid(track: TrackDefinition, entries: Array<{ id: string; name: string; color: string; accent: string; badge: string; isBot: boolean; cupPoints: number }>): CarState[] {
+function placeCarsOnGrid(
+  track: TrackDefinition,
+  entries: Array<{ id: string; name: string; color: string; accent: string; badge: string; isBot: boolean; cupPoints: number; disconnected?: boolean }>
+): CarState[] {
   const n = track.samples.length;
   return entries.map((e, slot) => {
     const row = Math.floor(slot / 2);
@@ -180,6 +183,7 @@ function placeCarsOnGrid(track: TrackDefinition, entries: Array<{ id: string; na
       accentColor: e.accent,
       badge: e.badge,
       isBot: e.isBot,
+      disconnected: Boolean(e.disconnected),
       gridSlot: slot,
       x,
       y,
@@ -248,8 +252,31 @@ function buildRosterEntries(room: ActiveRoomState, config: RaceConfig, prevStand
     accent: CAR_PALETTE[i % CAR_PALETTE.length].accent,
     badge: p.avatarBadge || p.name.slice(0, 2).toUpperCase(),
     isBot: p.isBot,
-    cupPoints: ptsMap.get(p.id) ?? 0
+    cupPoints: ptsMap.get(p.id) ?? 0,
+    disconnected: Boolean(p.disconnected)
   }));
+
+  // Preserve any disconnected Grand Prix participants from previous tracks so their Cup points are never lost!
+  if (prevStandings && prevStandings.length > 0) {
+    const presentIds = new Set(roster.map((r) => r.id));
+    for (const prev of prevStandings) {
+      if (roster.length >= 10) break;
+      if (!prev.isBot && !presentIds.has(prev.id)) {
+        const pal = CAR_PALETTE[roster.length % CAR_PALETTE.length];
+        roster.push({
+          id: prev.id,
+          name: prev.name,
+          color: prev.color || pal.body,
+          accent: pal.accent,
+          badge: prev.name.slice(0, 2).toUpperCase(),
+          isBot: false,
+          cupPoints: prev.points,
+          disconnected: true
+        });
+        presentIds.add(prev.id);
+      }
+    }
+  }
 
   // Guarantee immediately exciting solo grid unless pure Time Trial
   if (config.mode !== 'Pure Drift Time Trial' && roster.length === 1) {
@@ -264,7 +291,8 @@ function buildRosterEntries(room: ActiveRoomState, config: RaceConfig, prevStand
         accent: pal.accent,
         badge: 'AI',
         isBot: true,
-        cupPoints: ptsMap.get(botId) ?? 0
+        cupPoints: ptsMap.get(botId) ?? 0,
+        disconnected: false
       });
     }
   }
@@ -278,6 +306,7 @@ export class DriftSimulation {
   private gadgetEdgeMap = new Map<string, boolean>();
   private entityIdCounter = 1;
   private raceIdCounter = 1;
+  private disconnectedIds = new Set<string>();
 
   constructor(room: ActiveRoomState, onEvent: (ev: GameEventPacket) => void) {
     this.onEvent = onEvent;
@@ -390,6 +419,24 @@ export class DriftSimulation {
     this.onEvent({ t: 'ev', k: 'reset', txt: track.id });
   }
 
+  syncLobbyPlayers(players: LobbyPlayer[]): void {
+    const byId = new Map(players.map((p) => [p.id, p]));
+    this.disconnectedIds.clear();
+    for (const car of this.state.cars) {
+      if (car.isBot) continue;
+      const lp = byId.get(car.id);
+      const isDisc = lp ? Boolean(lp.disconnected) : true;
+      car.disconnected = isDisc;
+      if (lp) {
+        car.name = lp.name;
+      }
+      if (isDisc) {
+        this.disconnectedIds.add(car.id);
+        this.gadgetEdgeMap.delete(car.id);
+      }
+    }
+  }
+
   step(dt: number, playerInputs: Map<string, InputState>, selfId: string): void {
     const s = this.state;
 
@@ -452,6 +499,8 @@ export class DriftSimulation {
       let input: InputState;
       if (car.isBot) {
         input = canDrive ? computeAiInput(car, s.track, s.cars, s.oils, dt, leaderProgress) : EMPTY_INPUT;
+      } else if (car.disconnected || this.disconnectedIds.has(car.id)) {
+        input = EMPTY_INPUT;
       } else {
         const raw = playerInputs.get(car.id) ?? EMPTY_INPUT;
         // Edge-trigger gadget press so holding E doesn't immediately burn newly picked-up items
@@ -583,10 +632,18 @@ export class DriftSimulation {
       }
     }
 
-    // Check if race should finalize
+    // Check if race should finalize (ignore disconnected humans so they never stall the 10s finish wait!)
     if (s.phase === 'racing') {
-      const allHumansFinished = s.cars.filter((c) => !c.isBot && !c.eliminated).every((c) => c.finished);
-      const allCarsDone = s.cars.every((c) => c.finished || c.eliminated);
+      const connectedHumans = s.cars.filter(
+        (c) => !c.isBot && !c.eliminated && !c.disconnected && !this.disconnectedIds.has(c.id)
+      );
+      const allHumansFinished =
+        connectedHumans.length > 0
+          ? connectedHumans.every((c) => c.finished)
+          : s.cars.filter((c) => !c.isBot && !c.eliminated).every((c) => c.finished);
+      const allCarsDone = s.cars.every(
+        (c) => c.finished || c.eliminated || c.disconnected || this.disconnectedIds.has(c.id)
+      );
       if (allCarsDone || (allHumansFinished && s.postLeaderTimer !== null && s.postLeaderTimer <= 8.5)) {
         this.finalizeRace();
         return;

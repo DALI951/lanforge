@@ -655,7 +655,7 @@ export const PropHuntStage: React.FC<BuiltInGameProps> = ({
           ref.currTime = now;
           window.lanforge?.lan?.sendGamePacket(snap);
         }
-      } else {
+      } else if (snapshotsRef.current.curr) {
         inputSendAccum += dt;
         if (pending || inputSendAccum >= 1 / 30) {
           inputSendAccum = 0;

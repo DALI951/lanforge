@@ -107,6 +107,9 @@ export const ChaosDeckStage: React.FC<BuiltInGameProps> = ({
 
   const engineRef = useRef<ChaosDeckEngine | null>(null);
   const prevTurnIdRef = useRef<string | null>(null);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+  const hasStateRef = useRef(false);
 
   const sendRaw = useCallback((pkt: ChaosPacket) => {
     window.lanforge?.lan?.sendGamePacket(pkt);
@@ -135,15 +138,61 @@ export const ChaosDeckStage: React.FC<BuiltInGameProps> = ({
     };
   }, []);
 
-  // Host-authoritative engine lifecycle (lightweight 250ms loop, broadcasts only on actions + 1Hz timer)
+  // Subscribe to LAN packets BEFORE sending c:sync-req (and retry every 600ms until first h:state)
   useEffect(() => {
+    if (!window.lanforge?.lan?.onGamePacket) return;
+    const unsub = window.lanforge.lan.onGamePacket(({ fromId, payload }) => {
+      if (!payload || typeof payload !== 'object') return;
+      const pkt = payload as ChaosPacket;
+      if (pkt.v !== 1 || pkt.g !== '19-chaos-deck' || !pkt.t) return;
+
+      if (room.isHost && pkt.t.startsWith('c:')) {
+        if (fromId !== selfId && engineRef.current) {
+          engineRef.current.handlePacket(fromId, pkt);
+        }
+        return;
+      }
+
+      if (!room.isHost && pkt.t === 'h:state') {
+        hasStateRef.current = true;
+        setState(pkt.state);
+        if (pkt.sfx) {
+          chaosAudio.play(pkt.sfx, pkt.sfxMeta);
+        }
+      }
+    });
+
+    let retryInterval: number | null = null;
     if (!room.isHost) {
-      sendRaw({ v: 1, g: '19-chaos-deck', t: 'c:sync-req' });
-      return;
+      hasStateRef.current = false;
+      const requestSync = () => {
+        if (hasStateRef.current) {
+          if (retryInterval !== null) {
+            window.clearInterval(retryInterval);
+            retryInterval = null;
+          }
+          return;
+        }
+        sendRaw({ v: 1, g: '19-chaos-deck', t: 'c:sync-req' });
+      };
+      requestSync();
+      retryInterval = window.setInterval(requestSync, 600);
     }
 
+    return () => {
+      if (retryInterval !== null) {
+        window.clearInterval(retryInterval);
+      }
+      unsub();
+    };
+  }, [room.isHost, selfId, sendRaw]);
+
+  // Host-authoritative engine lifecycle (lightweight 250ms loop, broadcasts only on actions + 1Hz timer)
+  useEffect(() => {
+    if (!room.isHost) return;
+
     if (!engineRef.current) {
-      engineRef.current = new ChaosDeckEngine(room, (pkt) => {
+      engineRef.current = new ChaosDeckEngine(roomRef.current, (pkt) => {
         if (pkt.t === 'h:state') {
           setState(pkt.state);
           if (pkt.sfx) chaosAudio.play(pkt.sfx, pkt.sfxMeta);
@@ -168,31 +217,6 @@ export const ChaosDeckStage: React.FC<BuiltInGameProps> = ({
       engineRef.current.syncRoom(room);
     }
   }, [room]);
-
-  // Subscribe to LAN packets
-  useEffect(() => {
-    if (!window.lanforge?.lan?.onGamePacket) return;
-    const unsub = window.lanforge.lan.onGamePacket(({ fromId, payload }) => {
-      if (!payload || typeof payload !== 'object') return;
-      const pkt = payload as ChaosPacket;
-      if (pkt.v !== 1 || pkt.g !== '19-chaos-deck' || !pkt.t) return;
-
-      if (room.isHost && pkt.t.startsWith('c:')) {
-        if (fromId !== selfId && engineRef.current) {
-          engineRef.current.handlePacket(fromId, pkt);
-        }
-        return;
-      }
-
-      if (!room.isHost && pkt.t === 'h:state') {
-        setState(pkt.state);
-        if (pkt.sfx) {
-          chaosAudio.play(pkt.sfx, pkt.sfxMeta);
-        }
-      }
-    });
-    return unsub;
-  }, [room.isHost, selfId]);
 
   // Play gentle chime when turn switches to local player
   useEffect(() => {

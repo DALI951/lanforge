@@ -475,6 +475,13 @@ export const SkyFallStage: React.FC<BuiltInGameProps> = ({
     };
   }, [computeLocalMask, ingestSnapshot]);
 
+  // Keep host roster disconnect/rejoin state synced without deleting players
+  useEffect(() => {
+    if (room.isHost) {
+      simRef.current?.syncRoster(room.players);
+    }
+  }, [room.isHost, room.players]);
+
   const activePalette = LAYER_PALETTES[hud.selfLayer] ?? LAYER_PALETTES[2];
 
   return (

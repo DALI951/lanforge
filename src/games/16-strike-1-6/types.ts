@@ -56,6 +56,7 @@ export interface PlayerState {
   name: string;
   team: TeamSide;
   isBot: boolean;
+  disconnected?: boolean;
   avatarColor: string;
 
   // Spatial

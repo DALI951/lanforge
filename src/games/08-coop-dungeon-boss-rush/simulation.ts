@@ -158,7 +158,9 @@ export class DungeonSimulation {
 
     for (const p of cfg.players.slice(0, 10)) {
       const cls = prevClasses.get(p.id) ?? (p.isBot ? pickBalancedBotClass(this.heroes) : defaultCycle[humanIdx++ % 4]);
-      this.heroes.push(this.createHero(p.id, p.name, p.avatarColor, p.isBot, p.isHost, cls));
+      const hero = this.createHero(p.id, p.name, p.avatarColor, p.isBot, p.isHost, cls);
+      hero.disconnected = Boolean(p.disconnected);
+      this.heroes.push(hero);
     }
 
     // If launched solo in non-Solo Trial mode with no lobby bots, default to 3 balanced AI companions
@@ -204,15 +206,42 @@ export class DungeonSimulation {
   }
 
   syncPlayersRoster(players: LobbyPlayer[]): void {
-    const incomingIds = new Set(players.map((p) => p.id));
-    // Remove disconnected humans (keep simbots!)
-    this.heroes = this.heroes.filter((h) => h.id.startsWith('simbot-') || incomingIds.has(h.id));
+    const incomingById = new Map(players.map((p) => [p.id, p]));
+    // NEVER delete existing heroes — preserve their class, relics, HP, ult, damage, and revives!
+    for (const h of this.heroes) {
+      if (h.id.startsWith('simbot-')) continue;
+      const lp = incomingById.get(h.id);
+      const wasDisc = h.disconnected;
+      const nowDisc = lp ? Boolean(lp.disconnected) : true;
+      h.disconnected = nowDisc;
+      if (lp) {
+        h.name = lp.name;
+        h.avatarColor = lp.avatarColor;
+        h.isHost = lp.isHost;
+      }
+      if (nowDisc) {
+        this.inputs.delete(h.id);
+        h.vx = 0;
+        h.vy = 0;
+        h.blocking = false;
+        h.dashTimer = 0;
+      } else if (wasDisc && !nowDisc) {
+        // Rejoined! Restore full control with brief grace iFrames and intact class/relics/stats
+        this.inputs.delete(h.id);
+        h.iFrames = Math.max(h.iFrames, 2.0);
+        if (this.phase === 'relic_draft' && h.draftOptions.length === 0 && !h.draftPicked) {
+          h.draftOptions = rollRelicDraft(h.relics, () => Math.random());
+        }
+      }
+    }
+
     // Add newly joined players
     for (const p of players) {
       if (this.heroes.length >= 10) break;
       if (!this.heroes.some((h) => h.id === p.id)) {
         const cls = pickBalancedBotClass(this.heroes);
         const hero = this.createHero(p.id, p.name, p.avatarColor, p.isBot, p.isHost, cls);
+        hero.disconnected = Boolean(p.disconnected);
         if (this.phase === 'fighting') {
           hero.x = ARENA_W * 0.5 + (Math.random() - 0.5) * 140;
           hero.y = ARENA_H - 180;
@@ -225,6 +254,21 @@ export class DungeonSimulation {
           }
         }
         this.heroes.push(hero);
+      }
+    }
+
+    // Re-evaluate all-ready gates immediately if a disconnect unblocked connected teammates
+    if (this.phase === 'class_select') {
+      const activeHumans = this.heroes.filter((x) => !x.isBot && !x.disconnected);
+      if (activeHumans.length > 0 && activeHumans.every((x) => x.lockedClass)) {
+        this.startBossFight();
+      }
+    } else if (this.phase === 'relic_draft') {
+      const activeHumans = this.heroes.filter(
+        (x) => !x.isBot && !x.disconnected && !(this.mode === 'Hardcore One-Life' && x.status === 'dead')
+      );
+      if (activeHumans.length > 0 && activeHumans.every((x) => x.draftPicked)) {
+        this.advanceToNextBoss();
       }
     }
   }
@@ -244,6 +288,7 @@ export class DungeonSimulation {
       avatarColor,
       isBot,
       isHost,
+      disconnected: false,
       classId,
       lockedClass: isBot,
       x: ARENA_W * 0.5,
@@ -323,8 +368,8 @@ export class DungeonSimulation {
     h.lockedClass = lock;
     this.emitSfx('shield');
 
-    // If all human players locked class, launch right away!
-    const humans = this.heroes.filter((x) => !x.isBot);
+    // If all connected human players locked class, launch right away!
+    const humans = this.heroes.filter((x) => !x.isBot && !x.disconnected);
     if (humans.length > 0 && humans.every((x) => x.lockedClass)) {
       this.startBossFight();
     }
@@ -346,7 +391,9 @@ export class DungeonSimulation {
     h.draftPicked = true;
     this.emitSfx('relic_pick');
 
-    const humans = this.heroes.filter((x) => !x.isBot && !(this.mode === 'Hardcore One-Life' && x.status === 'dead'));
+    const humans = this.heroes.filter(
+      (x) => !x.isBot && !x.disconnected && !(this.mode === 'Hardcore One-Life' && x.status === 'dead')
+    );
     if (humans.length === 0 || humans.every((x) => x.draftPicked)) {
       this.advanceToNextBoss();
     }
@@ -535,9 +582,9 @@ export class DungeonSimulation {
 
     this.raidTimer += dt;
 
-    // 1. Update Heroes
+    // 1. Update Heroes (exclude disconnected heroes from AI targeting & input)
     const aiCtx = {
-      heroes: this.heroes,
+      heroes: this.heroes.filter((h) => !h.disconnected),
       bosses: this.bosses,
       minions: this.minions,
       projs: this.projs,
@@ -548,6 +595,13 @@ export class DungeonSimulation {
     };
 
     for (const h of this.heroes) {
+      if (h.disconnected) {
+        h.vx = 0;
+        h.vy = 0;
+        h.blocking = false;
+        h.dashTimer = 0;
+        continue;
+      }
       const input = h.isBot
         ? computeBotInput(h, aiCtx)
         : this.inputs.get(h.id) ?? { bits: 0, aimAngle: h.angle, aimX: h.x, aimY: h.y - 100 };
@@ -577,7 +631,7 @@ export class DungeonSimulation {
     // 8. Check Boss Kill / Raid Clear
     if (this.bosses.length > 0 && this.bosses.every((b) => !b.alive)) {
       const isLastBoss = this.bossIdx === BOSS_LIST.length - 1;
-      const humans = this.heroes.filter((h) => !h.isBot);
+      const humans = this.heroes.filter((h) => !h.isBot && !h.disconnected);
       const allHumansPermaDead =
         this.mode === 'Hardcore One-Life' &&
         humans.length > 0 &&
@@ -598,8 +652,8 @@ export class DungeonSimulation {
       return;
     }
 
-    // 9. Check Party Wipe (or all humans permanently dead / unrevivable by remaining AI)
-    const anyAlive = this.heroes.some((h) => h.status === 'alive');
+    // 9. Check Party Wipe (exclude disconnected heroes so connected teammates never stall!)
+    const anyAlive = this.heroes.some((h) => h.status === 'alive' && !h.disconnected);
     if (!anyAlive) {
       this.humanWipeTimer = 0;
       this.phase = 'defeat';
@@ -608,7 +662,7 @@ export class DungeonSimulation {
       return;
     }
 
-    const humans = this.heroes.filter((h) => !h.isBot);
+    const humans = this.heroes.filter((h) => !h.isBot && !h.disconnected);
     const anyHumanAlive = humans.some((h) => h.status === 'alive');
     if (humans.length > 0 && !anyHumanAlive) {
       const anyHumanDowned = humans.some((h) => h.status === 'downed');
@@ -695,7 +749,7 @@ export class DungeonSimulation {
     // Revive downed ally (Hold E)
     if ((input.bits & IN_REVIVE) !== 0 && this.revivesLeft > 0) {
       const downed = this.heroes.find(
-        (t) => t.id !== h.id && t.status === 'downed' && Math.hypot(t.x - h.x, t.y - h.y) <= 88
+        (t) => t.id !== h.id && !t.disconnected && t.status === 'downed' && Math.hypot(t.x - h.x, t.y - h.y) <= 88
       );
       if (downed) {
         const revSpeed = 1 + (h.relics.revive_shield ?? 0) * 0.25;
@@ -1150,6 +1204,7 @@ export class DungeonSimulation {
     this.fxQueue.push({ t: 'burst', x: h.x, y: h.y, c: '#FECDD3', n: 26 });
 
     for (const ally of this.heroes) {
+      if (ally.disconnected) continue;
       if (ally.status === 'downed') {
         this.completeRevive(ally, h, false); // FREE revive without spending shared pool!
       } else if (ally.status === 'alive') {
@@ -1202,7 +1257,7 @@ export class DungeonSimulation {
   }
 
   private damageHero(target: SimHero, rawDmg: number, srcX?: number, srcY?: number, _srcId?: string): void {
-    if (target.status !== 'alive' || target.iFrames > 0) return;
+    if (target.status !== 'alive' || target.iFrames > 0 || target.disconnected) return;
     let dmg = Math.round(rawDmg);
     if (dmg <= 0) return;
 
@@ -1410,10 +1465,10 @@ export class DungeonSimulation {
 
   private pickBossTarget(b: SimBoss): SimHero | null {
     if (b.tauntTimer > 0 && b.tauntTargetId) {
-      const taunter = this.heroes.find((h) => h.id === b.tauntTargetId && h.status === 'alive');
+      const taunter = this.heroes.find((h) => h.id === b.tauntTargetId && h.status === 'alive' && !h.disconnected);
       if (taunter) return taunter;
     }
-    const living = this.heroes.filter((h) => h.status === 'alive');
+    const living = this.heroes.filter((h) => h.status === 'alive' && !h.disconnected);
     if (living.length === 0) return null;
     return living.reduce((best, h) =>
       Math.hypot(h.x - b.x, h.y - b.y) < Math.hypot(best.x - b.x, best.y - b.y) ? h : best
@@ -1421,7 +1476,7 @@ export class DungeonSimulation {
   }
 
   private getRandomLivingHero(): SimHero | null {
-    const living = this.heroes.filter((h) => h.status === 'alive');
+    const living = this.heroes.filter((h) => h.status === 'alive' && !h.disconnected);
     if (living.length === 0) return null;
     return living[Math.floor(Math.random() * living.length)];
   }
@@ -2059,7 +2114,7 @@ export class DungeonSimulation {
       m.slowTimer = Math.max(0, m.slowTimer - dt);
       m.attackCd = Math.max(0, m.attackCd - dt);
 
-      const living = this.heroes.filter((h) => h.status === 'alive');
+      const living = this.heroes.filter((h) => h.status === 'alive' && !h.disconnected);
       if (living.length === 0) continue;
       const target = living.reduce((best, h) =>
         Math.hypot(h.x - m.x, h.y - m.y) < Math.hypot(best.x - m.x, best.y - m.y) ? h : best
@@ -2205,7 +2260,7 @@ export class DungeonSimulation {
 
       if (z.kind === 'gravity_well') {
         for (const h of this.heroes) {
-          if (h.status !== 'alive' || h.dashTimer > 0) continue;
+          if (h.status !== 'alive' || h.disconnected || h.dashTimer > 0) continue;
           const dx = z.x - h.x;
           const dy = z.y - h.y;
           const d = Math.hypot(dx, dy) || 1;
@@ -2384,7 +2439,7 @@ export class DungeonSimulation {
       let consumed = false;
       if (p.isEnemy) {
         for (const h of this.heroes) {
-          if (h.status !== 'alive') continue;
+          if (h.status !== 'alive' || h.disconnected) continue;
           if (Math.hypot(h.x - p.x, h.y - p.y) <= h.radius + p.radius * 0.85) {
             this.damageHero(h, p.damage, p.x, p.y, p.ownerId);
             consumed = true;
@@ -2402,7 +2457,7 @@ export class DungeonSimulation {
               if (p.kind === 'light_orb') {
                 // Splash heal nearest wounded ally!
                 const wounded = this.heroes
-                  .filter((a) => a.status === 'alive' && a.hp < a.maxHp)
+                  .filter((a) => a.status === 'alive' && !a.disconnected && a.hp < a.maxHp)
                   .sort((a, b2) => a.hp / a.maxHp - b2.hp / b2.maxHp)[0];
                 if (wounded) this.healHero(wounded, 7, owner);
               }
@@ -2431,7 +2486,7 @@ export class DungeonSimulation {
           }
           if (!consumed && this.friendlyFire && p.kind !== 'light_orb') {
             for (const ally of this.heroes) {
-              if (ally.id === owner.id || ally.status !== 'alive' || p.hitIds.has(ally.id)) continue;
+              if (ally.id === owner.id || ally.status !== 'alive' || ally.disconnected || p.hitIds.has(ally.id)) continue;
               if (Math.hypot(ally.x - p.x, ally.y - p.y) <= ally.radius + p.radius) {
                 p.hitIds.add(ally.id);
                 this.damageHero(ally, Math.round(p.damage * 0.25), p.x, p.y, owner.id);
@@ -2457,7 +2512,7 @@ export class DungeonSimulation {
 
     for (const h of this.heroes) {
       const stacks = h.relics.frost_blades ?? 0;
-      if (stacks <= 0 || h.status !== 'alive') continue;
+      if (stacks <= 0 || h.status !== 'alive' || h.disconnected) continue;
       const bladeCount = stacks * 2;
       const orbitR = 58 + Math.min(24, stacks * 6);
       const speed = 3.2;

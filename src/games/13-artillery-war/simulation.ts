@@ -1,4 +1,4 @@
-import type { ActiveRoomState } from '@shared/types';
+import type { ActiveRoomState, LobbyPlayer } from '@shared/types';
 import { planAiShot } from './ai';
 import { DestructibleTerrain, mulberry32 } from './terrain';
 import {
@@ -85,6 +85,9 @@ export class ArtillerySimulation {
   private simAiTimers: Record<string, number> = {};
   private callbacks: SimCallbacks;
   private winnerBroadcast = false;
+  private winnerLabel = '';
+  private winnerTeam: TeamId | null = null;
+  private standings: StandingEntry[] = [];
   private postShotWait = 0;
   private humanElimTimer = 0;
   private drillTickMap: Record<number, number> = {};
@@ -137,8 +140,36 @@ export class ArtillerySimulation {
       activePlayerId: this.getActiveTank()?.id ?? '',
       phase: this.phase,
       turnTimer: this.turnTimer,
-      opLog: this.opLog
+      opLog: this.opLog,
+      winnerLabel: this.winnerLabel,
+      winnerTeam: this.winnerTeam,
+      standings: this.standings
     };
+  }
+
+  public syncRoster(players: LobbyPlayer[]): void {
+    // Non-deleting roster sync: track disconnected status while preserving HP, ammo, kills, and position!
+    const byId = new Map(players.map((p) => [p.id, p]));
+    for (const t of this.tanks) {
+      if (t.isBot) continue;
+      const lp = byId.get(t.id);
+      const nowDisc = lp ? Boolean(lp.disconnected) : true;
+      t.disconnected = nowDisc;
+      if (lp) {
+        t.name = lp.name;
+      }
+      if (nowDisc) {
+        this.activeMoveDir[t.id] = 0;
+      }
+    }
+    if (this.phase === 'aiming') {
+      const active = this.getActiveTank();
+      if (active && !active.isBot && active.disconnected && this.turnTimer > 1.5) {
+        this.turnTimer = 1.5;
+      }
+    } else if (this.phase === 'simultaneous_aim') {
+      this.checkAllSimultaneousLocked();
+    }
   }
 
   private initRoster(room: ActiveRoomState): void {
@@ -201,6 +232,7 @@ export class ArtillerySimulation {
         avatarColor: color,
         team,
         isBot: p.isBot,
+        disconnected: Boolean(p.disconnected),
         x: sx,
         y: sy,
         vx: 0,
@@ -440,7 +472,7 @@ export class ArtillerySimulation {
   }
 
   private checkAllSimultaneousLocked(): void {
-    const alive = this.tanks.filter((t) => t.alive);
+    const alive = this.tanks.filter((t) => t.alive && !t.disconnected);
     if (alive.length > 0 && alive.every((t) => t.lockedShot)) {
       this.releaseSimultaneousSalvo();
     }
@@ -454,7 +486,9 @@ export class ArtillerySimulation {
     for (const t of alive) {
       this.activeMoveDir[t.id] = 0;
       t.lockedShot = false;
-      this.fireTankWeapon(t);
+      if (!t.disconnected) {
+        this.fireTankWeapon(t);
+      }
     }
   }
 
@@ -686,7 +720,7 @@ export class ArtillerySimulation {
     } else if (this.phase === 'aiming') {
       const active = this.getActiveTank();
       if (!active || !active.alive) {
-        const humans = this.tanks.filter((t) => !t.isBot);
+        const humans = this.tanks.filter((t) => !t.isBot && !t.disconnected);
         const aliveHumans = humans.filter((t) => t.alive);
         if (humans.length > 0 && aliveHumans.length === 0) {
           this.phase = 'post_shot';
@@ -695,13 +729,18 @@ export class ArtillerySimulation {
           this.advanceTurn();
         }
       } else {
+        // Speed up turn auto-skip if active tank's player is currently disconnected
+        if (!active.isBot && active.disconnected && this.turnTimer > 1.5) {
+          this.turnTimer = 1.5;
+          this.activeMoveDir[active.id] = 0;
+        }
         this.turnTimer -= safeDt;
         if (active.isBot) {
           this.stepActiveBot(active, safeDt);
         }
         if (this.turnTimer <= 0) {
           this.activeMoveDir[active.id] = 0;
-          this.banner = "TIME'S UP!";
+          this.banner = active.disconnected ? `${active.name.toUpperCase()} OFFLINE — SKIPPING` : "TIME'S UP!";
           this.phase = 'post_shot';
           this.postShotWait = 0.9;
         }
@@ -736,12 +775,12 @@ export class ArtillerySimulation {
       }
     }
 
-    // If all human players died during aiming/turn_intro/simultaneous_aim (e.g. rising water or bot turn), conclude cleanly after a short beat
+    // If all connected human players died during aiming/turn_intro/simultaneous_aim (e.g. rising water or bot turn), conclude cleanly after a short beat
     if (
       !this.winnerBroadcast &&
       (this.phase === 'turn_intro' || this.phase === 'aiming' || this.phase === 'simultaneous_aim')
     ) {
-      const humans = this.tanks.filter((t) => !t.isBot);
+      const humans = this.tanks.filter((t) => !t.isBot && !t.disconnected);
       const aliveHumans = humans.filter((t) => t.alive);
       if (humans.length > 0 && aliveHumans.length === 0) {
         this.humanElimTimer += safeDt;
@@ -1384,7 +1423,7 @@ export class ArtillerySimulation {
     }
     t.frozenTurns = 0;
     this.activeMoveDir = {};
-    this.turnTimer = this.config.turnSeconds;
+    this.turnTimer = !t.isBot && t.disconnected ? Math.min(this.config.turnSeconds, 1.5) : this.config.turnSeconds;
     this.phase = 'turn_intro';
     this.phaseDelay = 0.72;
     this.banner = `${t.name.toUpperCase()}'S TURN`;
@@ -1437,8 +1476,8 @@ export class ArtillerySimulation {
   private checkVictory(): boolean {
     if (this.winnerBroadcast) return true;
     const alive = this.tanks.filter((t) => t.alive);
-    const humans = this.tanks.filter((t) => !t.isBot);
-    const aliveHumans = alive.filter((t) => !t.isBot);
+    const humans = this.tanks.filter((t) => !t.isBot && !t.disconnected);
+    const aliveHumans = alive.filter((t) => !t.isBot && !t.disconnected);
     const allHumansEliminated = humans.length > 0 && aliveHumans.length === 0;
 
     if (this.config.mode === 'Team War') {
@@ -1521,6 +1560,9 @@ export class ArtillerySimulation {
         damageDealt: t.damageDealt,
         isBot: t.isBot
       }));
+    this.winnerLabel = winnerLabel;
+    this.winnerTeam = winnerTeam;
+    this.standings = standings;
     this.emitFx({ kind: 'sfx', sound: 'victory', gain: 1.0 });
     this.callbacks.onPacket({
       g: GAME_TAG,

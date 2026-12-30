@@ -214,7 +214,7 @@ export class PartyShowSimulation {
       rank: i + 1,
       prevRank: i + 1,
       streak: 0,
-      connected: true,
+      connected: !p.disconnected,
       lockedIn: false,
       guessedCorrectly: false,
       guessTimeMs: null,
@@ -257,16 +257,21 @@ export class PartyShowSimulation {
 
   syncRoomPlayers(room: ActiveRoomState): void {
     this.configureFromRoom(room);
-    const incomingIds = new Set(room.players.map((p) => p.id));
+    const activeConnectedIds = new Set(room.players.filter((p) => !p.disconnected).map((p) => p.id));
     let changed = false;
 
     for (const rp of room.players) {
+      const isConnected = !rp.disconnected;
       const existing = this.players.find((p) => p.id === rp.id);
       if (existing) {
-        if (existing.name !== rp.name || existing.avatarColor !== rp.avatarColor || !existing.connected) {
+        if (
+          existing.name !== rp.name ||
+          existing.avatarColor !== rp.avatarColor ||
+          existing.connected !== isConnected
+        ) {
           existing.name = rp.name;
           existing.avatarColor = rp.avatarColor;
-          existing.connected = true;
+          existing.connected = isConnected;
           changed = true;
         }
       } else {
@@ -284,7 +289,7 @@ export class PartyShowSimulation {
           rank: this.players.length + 1,
           prevRank: this.players.length + 1,
           streak: 0,
-          connected: true,
+          connected: isConnected,
           lockedIn: false,
           guessedCorrectly: false,
           guessTimeMs: null,
@@ -299,12 +304,26 @@ export class PartyShowSimulation {
     }
 
     for (const pl of this.players) {
-      if (!pl.id.startsWith('studio-bot-') && !incomingIds.has(pl.id) && pl.connected) {
+      if (!pl.id.startsWith('studio-bot-') && !activeConnectedIds.has(pl.id) && pl.connected) {
         pl.connected = false;
         changed = true;
       }
     }
     if (changed) {
+      // If a disconnect leaves all remaining connected contestants finished, trigger early advance cleanly!
+      if (this.phase === 'active' && this.earlyAdvanceTimer < 0) {
+        if (this.roundType === 'sketch' && this.sketchState) {
+          const guessers = this.players.filter((p) => p.connected && p.id !== this.sketchState!.artistId);
+          if (guessers.length > 0 && guessers.every((g) => g.guessedCorrectly)) {
+            this.earlyAdvanceTimer = 650;
+          }
+        } else if (this.roundType === 'trivia' || this.roundType === 'reflex') {
+          const active = this.players.filter((p) => p.connected);
+          if (active.length > 0 && active.every((p) => p.lockedIn)) {
+            this.earlyAdvanceTimer = 500;
+          }
+        }
+      }
       this.recomputeRanks();
       this.emitSnapshot();
     }

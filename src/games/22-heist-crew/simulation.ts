@@ -63,6 +63,8 @@ interface SimPlayer {
   name: string;
   color: string;
   isBot: boolean;
+  disconnected: boolean;
+  rejoinInvulnSec: number;
   x: number;
   y: number;
   ang: number;
@@ -270,6 +272,8 @@ export class HeistCrewSimulation {
         name: lp.name || `Crew ${idx + 1}`,
         color: lp.avatarColor || '#F59E0B',
         isBot: lp.isBot,
+        disconnected: !lp.isBot && Boolean(lp.disconnected),
+        rejoinInvulnSec: 0,
         x: VAN_ZONE.cx + Math.max(-160, Math.min(160, spread)),
         y: VAN_ZONE.y - 8 + (idx % 2) * 18,
         ang: -Math.PI * 0.5,
@@ -375,19 +379,48 @@ export class HeistCrewSimulation {
   }
 
   public syncPlayersRoster(lobbyPlayers: LobbyPlayer[]): void {
-    const validIds = new Set(lobbyPlayers.map((p) => p.id));
-    // Keep auto-spawned AI accomplices if solo
-    const keepAutoAi = lobbyPlayers.length === 1;
+    const byId = new Map(lobbyPlayers.map((p) => [p.id, p]));
+    // NEVER delete players mid-match — preserve HP, EMP charges, position & heist stats across disconnect/rejoin!
     for (const [id, p] of this.players.entries()) {
-      if (keepAutoAi && id.startsWith('ai-crew-')) continue;
-      if (!validIds.has(id)) {
+      if (p.isBot) continue;
+      const lp = byId.get(id);
+      const nowDisconnected = !lp || Boolean(lp.disconnected);
+
+      if (nowDisconnected && !p.disconnected) {
+        p.disconnected = true;
+        // Safely drop any carried gold bag so teammates can finish the quota
         if (p.carrying >= 0) {
           const bag = this.bags.find((b) => b.id === p.carrying);
-          if (bag) bag.carrierId = null;
+          if (bag && !bag.secured) {
+            bag.carrierId = null;
+            bag.x = p.x;
+            bag.y = p.y;
+            bag.vx = 0;
+            bag.vy = 0;
+          }
+          p.carrying = -1;
         }
-        this.players.delete(id);
+        // Zero inputs & active interaction flags while offline
+        p.input = { bits: 0, aimAngle: p.ang };
+        p.sneaking = false;
+        p.interactKind = 'none';
+        p.interactProg = 0;
+        p.prevEmpPressed = false;
+        p.prevDropPressed = false;
+        p.prevInteractPressed = false;
+      } else if (!nowDisconnected && p.disconnected) {
+        // Player rejoined — restore control with brief invuln/safety and all stats preserved
+        p.disconnected = false;
+        if (lp?.name) p.name = lp.name;
+        p.rejoinInvulnSec = 3.0;
+        p.laserImmunity = Math.max(p.laserImmunity, 3.0);
+        p.spotted = 0;
+        p.input = { bits: 0, aimAngle: p.ang };
+      } else if (!nowDisconnected && lp?.name) {
+        p.name = lp.name;
       }
     }
+
     const empMax = this.mode === 'Loud Assault' ? 2 : 1;
     for (const lp of lobbyPlayers) {
       if (!this.players.has(lp.id)) {
@@ -396,6 +429,8 @@ export class HeistCrewSimulation {
           name: lp.name || 'Crew',
           color: lp.avatarColor || '#F59E0B',
           isBot: lp.isBot,
+          disconnected: !lp.isBot && Boolean(lp.disconnected),
+          rejoinInvulnSec: 0,
           x: VAN_ZONE.cx,
           y: VAN_ZONE.y,
           ang: -Math.PI * 0.5,
@@ -427,7 +462,7 @@ export class HeistCrewSimulation {
 
   public setPlayerInput(playerId: string, input: PlayerInput): void {
     const p = this.players.get(playerId);
-    if (!p || p.isBot) return;
+    if (!p || p.isBot || p.disconnected) return;
     p.input = input;
   }
 
@@ -450,6 +485,7 @@ export class HeistCrewSimulation {
 
     // Compute AI accomplice inputs
     const playerList = Array.from(this.players.values());
+    const activePlayersForAi = playerList.filter((pl) => !pl.disconnected);
     let botIdx = 0;
     for (const p of playerList) {
       if (!p.isBot) continue;
@@ -461,7 +497,7 @@ export class HeistCrewSimulation {
         drillPlanted: this.drillPlanted,
         lootSecured: this.lootSecured,
         lootGoal: this.lootGoal,
-        players: playerList,
+        players: activePlayersForAi,
         guards: this.guards,
         terminals: this.terminals,
         bags: this.bags
@@ -497,8 +533,15 @@ export class HeistCrewSimulation {
     for (const p of playerList) {
       p.spotted = Math.max(0, p.spotted - dt * 0.45);
       p.laserImmunity = Math.max(0, p.laserImmunity - dt);
+      p.rejoinInvulnSec = Math.max(0, p.rejoinInvulnSec - dt);
       p.interactKind = 'none';
       p.interactProg = 0;
+
+      if (p.disconnected) {
+        p.sneaking = false;
+        p.inVan = isPointInVanZone(p.x, p.y);
+        continue;
+      }
 
       // Recharge EMP
       if (p.empCharges < p.empMaxCharges) {
@@ -695,7 +738,7 @@ export class HeistCrewSimulation {
     for (const las of this.lasers) {
       if (las.disabledSec > 0) continue;
       for (const p of playerList) {
-        if (p.downed || p.laserImmunity > 0) continue;
+        if (p.downed || p.disconnected || p.laserImmunity > 0 || p.rejoinInvulnSec > 0) continue;
         const d2 = distToSegmentSq(p.x, p.y, las.x1, las.y1, las.x2, las.y2);
         if (d2 <= (PLAYER_RADIUS + 4) * (PLAYER_RADIUS + 4)) {
           p.laserImmunity = 1.25;
@@ -717,7 +760,7 @@ export class HeistCrewSimulation {
       if (cam.disabledSec > 0) continue;
       let sawSomeone = false;
       for (const p of playerList) {
-        if (p.downed || p.inVan) continue;
+        if (p.downed || p.inVan || p.disconnected || p.rejoinInvulnSec > 0) continue;
         if (
           pointInVisionCone(
             cam.x,
@@ -769,9 +812,10 @@ export class HeistCrewSimulation {
       }
     }
 
-    // 9. Check Lose Condition (all crew downed, or all humans downed with no AI rescue succeeding)
-    const standing = playerList.filter((p) => !p.downed);
-    if (standing.length === 0 && playerList.length > 0) {
+    // 9. Check Lose Condition (all connected crew downed, or all connected humans downed with no AI rescue succeeding)
+    const connectedPlayers = playerList.filter((p) => !p.disconnected);
+    const standing = connectedPlayers.filter((p) => !p.downed);
+    if (standing.length === 0 && connectedPlayers.length > 0) {
       this.humanDownedUnrescuedTimer = 0;
       this.phase = 'failed';
       this.banner = 'CREW BUSTED • EVERYONE DOWN!';
@@ -779,7 +823,7 @@ export class HeistCrewSimulation {
       return;
     }
 
-    const humans = playerList.filter((p) => !p.isBot);
+    const humans = connectedPlayers.filter((p) => !p.isBot);
     const standingHumans = humans.filter((p) => !p.downed);
     if (humans.length > 0 && standingHumans.length === 0) {
       const anyBeingRevived = humans.some((h) => h.reviveProg > 0);
@@ -799,7 +843,7 @@ export class HeistCrewSimulation {
       this.humanDownedUnrescuedTimer = 0;
     }
 
-    // 10. Check Escape / Victory Condition
+    // 10. Check Escape / Victory Condition (only require connected standing players in the van)
     if (this.lootSecured >= this.lootGoal) {
       this.phase = 'escape';
       const allStandingInVan = standing.length > 0 && standing.every((p) => p.inVan);
@@ -970,11 +1014,11 @@ export class HeistCrewSimulation {
         continue;
       }
 
-      // Check sight against standing players outside the van
+      // Check sight against connected standing players outside the van
       let spottedPlayer: SimPlayer | null = null;
       let spottedDist = Infinity;
       for (const p of playerList) {
-        if (p.downed || p.inVan) continue;
+        if (p.downed || p.inVan || p.disconnected || p.rejoinInvulnSec > 0) continue;
         const d = Math.hypot(p.x - g.x, p.y - g.y);
         const closeSense = !p.sneaking && d < 58;
         const inCone =
@@ -1007,11 +1051,11 @@ export class HeistCrewSimulation {
         if (g.loseSightTimer <= 0) {
           g.alert = Math.max(0, g.alert - dt * 0.45);
           if (this.alarm === 'loud') {
-            // In loud mode, SWAT & guards hunt nearest standing crewmate
+            // In loud mode, SWAT & guards hunt nearest connected standing crewmate
             let hunt: SimPlayer | null = null;
             let bestD = Infinity;
             for (const p of playerList) {
-              if (p.downed || p.inVan) continue;
+              if (p.downed || p.inVan || p.disconnected || p.rejoinInvulnSec > 0) continue;
               const d = Math.hypot(p.x - g.x, p.y - g.y);
               if (d < bestD) {
                 bestD = d;
@@ -1039,7 +1083,9 @@ export class HeistCrewSimulation {
       let moveSpeed = g.speed;
 
       if (g.state === 'chase') {
-        const target = playerList.find((p) => p.id === g.targetPlayerId && !p.downed && !p.inVan);
+        const target = playerList.find(
+          (p) => p.id === g.targetPlayerId && !p.downed && !p.inVan && !p.disconnected && p.rejoinInvulnSec <= 0
+        );
         if (target) {
           g.investigateX = target.x;
           g.investigateY = target.y;
@@ -1096,7 +1142,7 @@ export class HeistCrewSimulation {
   }
 
   private damagePlayer(p: SimPlayer, amount: number): void {
-    if (p.downed) return;
+    if (p.downed || p.disconnected || p.rejoinInvulnSec > 0) return;
     p.hp = Math.max(0, p.hp - amount);
     if (p.hp <= 0) {
       p.downed = true;

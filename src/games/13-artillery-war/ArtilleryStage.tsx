@@ -548,6 +548,16 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
           terrainRef.current.applyOp(pkt.opLog[i]);
         }
         appliedOpCountRef.current = pkt.opLog.length;
+        if (pkt.phase === 'game_over' && (pkt.standings?.length ?? 0) > 0) {
+          w.phase = 'game_over';
+          setHud((prev) => ({
+            ...prev,
+            phase: 'game_over',
+            winnerLabel: pkt.winnerLabel ?? prev.winnerLabel,
+            winnerTeam: pkt.winnerTeam ?? prev.winnerTeam,
+            standings: pkt.standings ?? prev.standings
+          }));
+        }
         return;
       }
 
@@ -629,13 +639,13 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
         terrainType: pkt.config.terrainType,
         mode: pkt.config.mode,
         suddenDeath: false,
-        banner: '',
+        banner: pkt.winnerLabel ?? '',
         activePlayerId: pkt.activePlayerId,
         tanks: w.tanks.map((t) => ({ ...t })),
         myTank: me ? { ...me } : null,
-        winnerLabel: '',
-        winnerTeam: null,
-        standings: []
+        winnerLabel: pkt.winnerLabel ?? '',
+        winnerTeam: pkt.winnerTeam ?? null,
+        standings: pkt.standings ?? []
       }));
     },
     [selfId]
@@ -839,6 +849,13 @@ export const ArtilleryStage: React.FC<BuiltInGameProps> = ({
       unsub();
     };
   }, [applyInitState, applySnapshot, isHost, selfId, spawnFx, startNewMatch]);
+
+  // Sync mid-match player disconnect/rejoin status on Host (non-deleting!)
+  useEffect(() => {
+    if (isHost && simRef.current) {
+      simRef.current.syncRoster(room.players);
+    }
+  }, [isHost, room.players]);
 
   // Action helpers for HUD controls
   const lastUiSyncRef = useRef(0);

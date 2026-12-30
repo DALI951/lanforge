@@ -1,16 +1,13 @@
 import {
   AMMO_COST,
-  ARENA_H,
-  ARENA_W,
-  COMPOUND_BOTTOM,
-  COMPOUND_LEFT,
-  COMPOUND_RIGHT,
-  COMPOUND_TOP,
-  GATE_DEFS,
+  MAX_UPGRADE_TIER,
   MED_COST,
-  STATIONS,
-  TURRET_COSTS,
-  WALL_RECTS,
+  computeArenaLayout,
+  formatCash,
+  getTierBadgeColor,
+  getTracerColor,
+  getTurretUpgradeCost,
+  type ArenaLayout,
   type FxEvent,
   type HostSnapshotPacket,
   type PickupSnap,
@@ -22,7 +19,7 @@ import { WEAPON_DEFS } from './weapons';
 const MAX_PARTICLES = 220;
 const MAX_BEAMS = 18;
 const MAX_RINGS = 24;
-const MAX_TEXTS = 40;
+const MAX_TEXTS = 44;
 const MAX_DECALS = 120;
 
 interface Particle {
@@ -77,8 +74,13 @@ export interface VfxState {
   rings: RingFx[];
   texts: FloatingText[];
   decals: Decal[];
-  shake: number;
   nukeFlash: number;
+  camX: number;
+  camY: number;
+  camInit: boolean;
+  auraTrailAccum: number;
+  cachedLayoutKey: string;
+  cachedLayout: ArenaLayout | null;
   staticCanvas: HTMLCanvasElement | null;
   nightCanvas: HTMLCanvasElement | null;
   nightCtx: CanvasRenderingContext2D | null;
@@ -91,43 +93,52 @@ export function createVfxState(): VfxState {
     rings: [],
     texts: [],
     decals: [],
-    shake: 0,
     nukeFlash: 0,
+    camX: 800,
+    camY: 500,
+    camInit: false,
+    auraTrailAccum: 0,
+    cachedLayoutKey: '',
+    cachedLayout: null,
     staticCanvas: null,
     nightCanvas: null,
     nightCtx: null
   };
 }
 
-function buildStaticArenaCanvas(): HTMLCanvasElement {
+function buildStaticArenaCanvas(layout: ArenaLayout): HTMLCanvasElement {
   const c = document.createElement('canvas');
-  c.width = ARENA_W;
-  c.height = ARENA_H;
+  c.width = layout.arenaW;
+  c.height = layout.arenaH;
   const ctx = c.getContext('2d');
   if (!ctx) return c;
 
+  const W = layout.arenaW;
+  const H = layout.arenaH;
+  const roadHalf = Math.max(108, layout.gateHalfSpan + 16);
+
   // 1. Outer darkened asphalt wasteland
   ctx.fillStyle = '#0F141B';
-  ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+  ctx.fillRect(0, 0, W, H);
 
   // Subtle asphalt approach roads leading cleanly to all 4 gates
   ctx.fillStyle = '#141B24';
-  ctx.fillRect(ARENA_W * 0.5 - 108, 0, 216, ARENA_H);
-  ctx.fillRect(0, ARENA_H * 0.5 - 108, ARENA_W, 216);
+  ctx.fillRect(W * 0.5 - roadHalf, 0, roadHalf * 2, H);
+  ctx.fillRect(0, H * 0.5 - roadHalf, W, roadHalf * 2);
 
   // Road dashed lane centerlines outside compound
   ctx.strokeStyle = 'rgba(245, 158, 11, 0.16)';
   ctx.lineWidth = 3;
   ctx.setLineDash([18, 16]);
   ctx.beginPath();
-  ctx.moveTo(ARENA_W * 0.5, 0);
-  ctx.lineTo(ARENA_W * 0.5, COMPOUND_TOP - 22);
-  ctx.moveTo(ARENA_W * 0.5, COMPOUND_BOTTOM + 22);
-  ctx.lineTo(ARENA_W * 0.5, ARENA_H);
-  ctx.moveTo(0, ARENA_H * 0.5);
-  ctx.lineTo(COMPOUND_LEFT - 22, ARENA_H * 0.5);
-  ctx.moveTo(COMPOUND_RIGHT + 22, ARENA_H * 0.5);
-  ctx.lineTo(ARENA_W, ARENA_H * 0.5);
+  ctx.moveTo(W * 0.5, 0);
+  ctx.lineTo(W * 0.5, layout.compoundTop - 22);
+  ctx.moveTo(W * 0.5, layout.compoundBottom + 22);
+  ctx.lineTo(W * 0.5, H);
+  ctx.moveTo(0, H * 0.5);
+  ctx.lineTo(layout.compoundLeft - 22, H * 0.5);
+  ctx.moveTo(layout.compoundRight + 22, H * 0.5);
+  ctx.lineTo(W, H * 0.5);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -135,51 +146,56 @@ function buildStaticArenaCanvas(): HTMLCanvasElement {
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.045)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = 0; x <= ARENA_W; x += 80) {
+  for (let x = 0; x <= W; x += 80) {
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, ARENA_H);
+    ctx.lineTo(x, H);
   }
-  for (let y = 0; y <= ARENA_H; y += 80) {
+  for (let y = 0; y <= H; y += 80) {
     ctx.moveTo(0, y);
-    ctx.lineTo(ARENA_W, y);
+    ctx.lineTo(W, y);
   }
   ctx.stroke();
+
+  // Outer boundary border ring
+  ctx.strokeStyle = 'rgba(245, 158, 11, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, W - 8, H - 8);
 
   // 2. Central Fortified Compound Courtyard (reinforced concrete slab)
   ctx.fillStyle = '#1A222E';
   ctx.fillRect(
-    COMPOUND_LEFT,
-    COMPOUND_TOP,
-    COMPOUND_RIGHT - COMPOUND_LEFT,
-    COMPOUND_BOTTOM - COMPOUND_TOP
+    layout.compoundLeft,
+    layout.compoundTop,
+    layout.compoundRight - layout.compoundLeft,
+    layout.compoundBottom - layout.compoundTop
   );
 
   // Subtle inner apron border
   ctx.strokeStyle = 'rgba(245, 158, 11, 0.14)';
   ctx.lineWidth = 2;
   ctx.strokeRect(
-    COMPOUND_LEFT + 18,
-    COMPOUND_TOP + 18,
-    COMPOUND_RIGHT - COMPOUND_LEFT - 36,
-    COMPOUND_BOTTOM - COMPOUND_TOP - 36
+    layout.compoundLeft + 18,
+    layout.compoundTop + 18,
+    layout.compoundRight - layout.compoundLeft - 36,
+    layout.compoundBottom - layout.compoundTop - 36
   );
 
   // Concrete expansion seams
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.08)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let x = COMPOUND_LEFT; x <= COMPOUND_RIGHT; x += 80) {
-    ctx.moveTo(x, COMPOUND_TOP);
-    ctx.lineTo(x, COMPOUND_BOTTOM);
+  for (let x = layout.compoundLeft; x <= layout.compoundRight; x += 80) {
+    ctx.moveTo(x, layout.compoundTop);
+    ctx.lineTo(x, layout.compoundBottom);
   }
-  for (let y = COMPOUND_TOP; y <= COMPOUND_BOTTOM; y += 80) {
-    ctx.moveTo(COMPOUND_LEFT, y);
-    ctx.lineTo(COMPOUND_RIGHT, y);
+  for (let y = layout.compoundTop; y <= layout.compoundBottom; y += 80) {
+    ctx.moveTo(layout.compoundLeft, y);
+    ctx.lineTo(layout.compoundRight, y);
   }
   ctx.stroke();
 
   // Warning hazard apron stripes inside each gate doorway
-  for (const g of GATE_DEFS) {
+  for (const g of layout.gates) {
     ctx.save();
     ctx.fillStyle = 'rgba(245, 158, 11, 0.09)';
     if (g.horizontal) {
@@ -192,17 +208,14 @@ function buildStaticArenaCanvas(): HTMLCanvasElement {
     ctx.restore();
   }
 
-  // 3. Solid Compound Concrete Walls (machined 3D bevel look — cached once!)
-  for (const w of WALL_RECTS) {
-    // Drop shadow
+  // 3. Solid Compound Concrete Walls (cached once per sector scale!)
+  for (const w of layout.walls) {
     ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
     ctx.fillRect(w.x + 4, w.y + 5, w.w, w.h);
 
-    // Base concrete
     ctx.fillStyle = '#334155';
     ctx.fillRect(w.x, w.y, w.w, w.h);
 
-    // Top steel cap highlight
     ctx.fillStyle = '#475569';
     ctx.fillRect(w.x + 3, w.y + 3, w.w - 6, w.h - 6);
 
@@ -213,10 +226,10 @@ function buildStaticArenaCanvas(): HTMLCanvasElement {
 
   // Corner steel buttress caps on the 4 compound corners
   const corners = [
-    [COMPOUND_LEFT, COMPOUND_TOP],
-    [COMPOUND_RIGHT, COMPOUND_TOP],
-    [COMPOUND_LEFT, COMPOUND_BOTTOM],
-    [COMPOUND_RIGHT, COMPOUND_BOTTOM]
+    [layout.compoundLeft, layout.compoundTop],
+    [layout.compoundRight, layout.compoundTop],
+    [layout.compoundLeft, layout.compoundBottom],
+    [layout.compoundRight, layout.compoundBottom]
   ];
   for (const [cx, cy] of corners) {
     ctx.fillStyle = '#475569';
@@ -267,15 +280,13 @@ export function ingestFxEvents(vfx: VfxState, events: FxEvent[]): void {
         spawnParticle(vfx, x, y, Math.cos(ang) * spd, Math.sin(ang) * spd, 2 + Math.random() * 2.4, 0.22, c);
       }
     } else if (ev.t === 'nuke') {
-      vfx.nukeFlash = 0.65;
-      vfx.shake = 16;
+      vfx.nukeFlash = 0.42;
       if (vfx.rings.length >= MAX_RINGS) vfx.rings.shift();
-      vfx.rings.push({ x, y, r: 620, c: '#F59E0B', life: 0.6, maxLife: 0.6 });
+      vfx.rings.push({ x, y, r: ev.r ?? 620, c: '#F59E0B', life: 0.6, maxLife: 0.6 });
     } else if (ev.t === 'explode' || ev.t === 'slam') {
       const rad = ev.r ?? 60;
       if (vfx.rings.length >= MAX_RINGS) vfx.rings.shift();
       vfx.rings.push({ x, y, r: rad, c, life: 0.36, maxLife: 0.36 });
-      vfx.shake = Math.min(14, vfx.shake + (ev.t === 'slam' ? 11 : rad > 60 ? 10 : 3));
 
       if (vfx.decals.length >= MAX_DECALS) vfx.decals.shift();
       vfx.decals.push({
@@ -305,7 +316,6 @@ export function ingestFxEvents(vfx: VfxState, events: FxEvent[]): void {
         life: 0.24,
         maxLife: 0.24
       });
-      vfx.shake = Math.min(10, vfx.shake + 4);
     } else if (ev.t === 'repair' || ev.t === 'revive') {
       const col = ev.t === 'revive' ? '#34D399' : '#F59E0B';
       if (vfx.rings.length >= MAX_RINGS) vfx.rings.shift();
@@ -322,8 +332,8 @@ export function ingestFxEvents(vfx: VfxState, events: FxEvent[]): void {
 }
 
 export function stepVfx(vfx: VfxState, dt: number): void {
-  if (vfx.shake > 0) vfx.shake = Math.max(0, vfx.shake - dt * 28);
   if (vfx.nukeFlash > 0) vfx.nukeFlash = Math.max(0, vfx.nukeFlash - dt * 1.4);
+  vfx.auraTrailAccum += dt;
 
   for (let i = vfx.particles.length - 1; i >= 0; i--) {
     const p = vfx.particles[i];
@@ -363,40 +373,112 @@ export function renderZombieSiegeFrame(
   snap: HostSnapshotPacket,
   vfx: VfxState,
   selfPlayerId: string,
-  nowSec: number
+  nowSec: number,
+  cameraZoomMul = 1.0,
+  showMinimap = false
 ): { scale: number; offsetX: number; offsetY: number } {
-  if (!vfx.staticCanvas) {
-    vfx.staticCanvas = buildStaticArenaCanvas();
+  const layoutKey = `${snap.baseScale ?? 1}:${snap.areaLevel ?? 1}`;
+  if (!vfx.cachedLayout || vfx.cachedLayoutKey !== layoutKey || !vfx.staticCanvas) {
+    vfx.cachedLayoutKey = layoutKey;
+    vfx.cachedLayout = computeArenaLayout(snap.baseScale ?? 1, snap.areaLevel ?? 1);
+    vfx.staticCanvas = buildStaticArenaCanvas(vfx.cachedLayout);
+    vfx.decals = [];
+  }
+  const layout = vfx.cachedLayout;
+
+  const selfP = snap.players.find((p) => p.id === selfPlayerId);
+
+  // Spawn lightweight ambient aura trail particles (every ~120ms, zero lag!)
+  if (vfx.auraTrailAccum >= 0.12) {
+    vfx.auraTrailAccum = 0;
+    for (let i = 0; i < snap.players.length; i++) {
+      const p = snap.players[i];
+      if (p.dead || !p.cos || p.cos.aura === 'none') continue;
+      const col =
+        p.cos.aura === 'embers'
+          ? '#FF6B2B'
+          : p.cos.aura === 'frost'
+            ? '#38BDF8'
+            : p.cos.aura === 'cyber'
+              ? '#2EE6A6'
+              : p.cos.aura === 'void'
+                ? '#C084FC'
+                : '#FACC15';
+      const ang = Math.random() * Math.PI * 2;
+      spawnParticle(
+        vfx,
+        p.x + Math.cos(ang) * 14,
+        p.y + Math.sin(ang) * 14,
+        Math.cos(ang) * 20,
+        Math.sin(ang) * 20 - 12,
+        2.1,
+        0.34,
+        col
+      );
+    }
   }
 
-  const scale = Math.min(width / ARENA_W, height / ARENA_H);
-  const offsetX = (width - ARENA_W * scale) * 0.5;
-  const offsetY = (height - ARENA_H * scale) * 0.5;
+  // Smooth rock-steady camera (ZERO screen shake!) supporting Fit OR Zoom-Follow on scalable arenas
+  const fitScale = Math.min(width / layout.arenaW, height / layout.arenaH);
+  const clampedZoom = Math.max(1.0, Math.min(2.6, cameraZoomMul));
+  const scale = fitScale * clampedZoom;
+
+  let offsetX: number;
+  let offsetY: number;
+
+  if (clampedZoom <= 1.01) {
+    offsetX = (width - layout.arenaW * scale) * 0.5;
+    offsetY = (height - layout.arenaH * scale) * 0.5;
+    vfx.camX = layout.arenaW * 0.5;
+    vfx.camY = layout.arenaH * 0.5;
+    vfx.camInit = true;
+  } else {
+    const targetX = selfP && !selfP.dead ? selfP.x : layout.arenaW * 0.5;
+    const targetY = selfP && !selfP.dead ? selfP.y : layout.arenaH * 0.5;
+    if (!vfx.camInit) {
+      vfx.camX = targetX;
+      vfx.camY = targetY;
+      vfx.camInit = true;
+    } else {
+      vfx.camX += (targetX - vfx.camX) * 0.14;
+      vfx.camY += (targetY - vfx.camY) * 0.14;
+    }
+    const worldScreenW = layout.arenaW * scale;
+    const worldScreenH = layout.arenaH * scale;
+    if (worldScreenW <= width) {
+      offsetX = (width - worldScreenW) * 0.5;
+    } else {
+      offsetX = Math.min(0, Math.max(width - worldScreenW, width * 0.5 - vfx.camX * scale));
+    }
+    if (worldScreenH <= height) {
+      offsetY = (height - worldScreenH) * 0.5;
+    } else {
+      offsetY = Math.min(0, Math.max(height - worldScreenH, height * 0.5 - vfx.camY * scale));
+    }
+  }
 
   ctx.fillStyle = '#07090D';
   ctx.fillRect(0, 0, width, height);
 
   ctx.save();
-  const shakeX = vfx.shake > 0.2 ? (Math.random() - 0.5) * vfx.shake : 0;
-  const shakeY = vfx.shake > 0.2 ? (Math.random() - 0.5) * vfx.shake : 0;
-  ctx.translate(offsetX + shakeX * scale, offsetY + shakeY * scale);
+  ctx.translate(offsetX, offsetY);
   ctx.scale(scale, scale);
 
-  // 1. Blit pre-rendered static compound + roads + walls (ultra fast!)
+  // 1. Blit pre-rendered static compound + roads + walls
   ctx.drawImage(vfx.staticCanvas, 0, 0);
 
   // Helipad / extraction circle in center
   ctx.strokeStyle = snap.phase === 'extraction' ? 'rgba(52, 211, 153, 0.85)' : 'rgba(245, 158, 11, 0.22)';
   ctx.lineWidth = snap.phase === 'extraction' ? 4 : 2;
   ctx.beginPath();
-  ctx.arc(ARENA_W * 0.5, ARENA_H * 0.5, 68, 0, Math.PI * 2);
+  ctx.arc(layout.arenaW * 0.5, layout.arenaH * 0.5, 68, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.fillStyle = snap.phase === 'extraction' ? 'rgba(52, 211, 153, 0.32)' : 'rgba(148, 163, 184, 0.14)';
   ctx.font = 'bold 42px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('H', ARENA_W * 0.5, ARENA_H * 0.5 + 2);
+  ctx.fillText('H', layout.arenaW * 0.5, layout.arenaH * 0.5 + 2);
 
   // 2. Decals
   for (let i = 0; i < vfx.decals.length; i++) {
@@ -420,10 +502,8 @@ export function renderZombieSiegeFrame(
     ctx.stroke();
   }
 
-  const selfP = snap.players.find((p) => p.id === selfPlayerId);
-
   // 4. Interactable Stations (Arsenal Crate & Med/Ammo)
-  for (const st of STATIONS) {
+  for (const st of layout.stations) {
     const isArsenal = st.id === 'arsenal';
     const col = isArsenal ? '#F59E0B' : '#34D399';
     const near = selfP && !selfP.dead && Math.hypot(selfP.x - st.x, selfP.y - st.y) <= st.radius + 26;
@@ -458,32 +538,44 @@ export function renderZombieSiegeFrame(
     }
   }
 
-  // 5. Breachable Barricade Gates (Wood Tier 1 / Steel Tier 2 / Plasma Laser Tier 3)
-  for (let i = 0; i < GATE_DEFS.length; i++) {
-    const def = GATE_DEFS[i];
+  // 5. Breachable Barricade Gates (Tiers 1..20 with escalating energy colors!)
+  for (let i = 0; i < layout.gates.length; i++) {
+    const def = layout.gates[i];
     const g = snap.gates[i];
     if (!g) continue;
     const ratio = g.maxHp > 0 ? g.hp / g.maxHp : 0;
 
     if (g.hp > 0) {
       const fillCol =
-        g.tier === 3
-          ? ratio > 0.35
-            ? 'rgba(56, 189, 248, 0.55)'
-            : 'rgba(239, 68, 68, 0.6)'
-          : g.tier === 2
-            ? ratio > 0.4
-              ? '#475569'
-              : '#991B1B'
-            : ratio > 0.5
-              ? '#B45309'
-              : ratio > 0.2
-                ? '#DC2626'
-                : '#991B1B';
+        g.tier >= 13
+          ? ratio > 0.3
+            ? 'rgba(250, 204, 21, 0.58)'
+            : 'rgba(239, 68, 68, 0.65)'
+          : g.tier >= 8
+            ? ratio > 0.3
+              ? 'rgba(192, 132, 252, 0.55)'
+              : 'rgba(239, 68, 68, 0.62)'
+            : g.tier >= 4
+              ? ratio > 0.35
+                ? 'rgba(56, 189, 248, 0.52)'
+                : 'rgba(239, 68, 68, 0.6)'
+              : g.tier === 3
+                ? ratio > 0.35
+                  ? 'rgba(56, 189, 248, 0.48)'
+                  : 'rgba(239, 68, 68, 0.6)'
+                : g.tier === 2
+                  ? ratio > 0.4
+                    ? '#475569'
+                    : '#991B1B'
+                  : ratio > 0.5
+                    ? '#B45309'
+                    : ratio > 0.2
+                      ? '#DC2626'
+                      : '#991B1B';
       const strokeCol = g.repairing
         ? '#34D399'
-        : g.tier === 3
-          ? '#38BDF8'
+        : g.tier >= 3
+          ? getTierBadgeColor(g.tier)
           : g.tier === 2
             ? '#CBD5E1'
             : '#F59E0B';
@@ -494,9 +586,9 @@ export function renderZombieSiegeFrame(
       ctx.lineWidth = g.repairing ? 3 : 2;
       ctx.strokeRect(def.x + 1, def.y + 1, def.w - 2, def.h - 2);
 
-      // Crossbeam detail
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 1.5;
+      // Crossbeam / energy pulse line
+      ctx.strokeStyle = g.tier >= 3 ? `rgba(255,255,255,${0.32 + Math.sin(nowSec * 8) * 0.18})` : 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = g.tier >= 7 ? 2.5 : 1.5;
       ctx.beginPath();
       if (def.horizontal) {
         ctx.moveTo(def.x + 8, def.y + def.h * 0.5);
@@ -511,11 +603,10 @@ export function renderZombieSiegeFrame(
       const cx = def.x + def.w * 0.5;
       const cy = def.y + def.h * 0.5;
       ctx.fillStyle = 'rgba(0,0,0,0.78)';
-      ctx.fillRect(cx - 30, cy - 4, 60, 8);
+      ctx.fillRect(cx - 32, cy - 4, 64, 8);
       ctx.fillStyle = ratio > 0.5 ? '#34D399' : ratio > 0.25 ? '#F59E0B' : '#EF4444';
-      ctx.fillRect(cx - 29, cy - 3, 58 * ratio, 6);
+      ctx.fillRect(cx - 31, cy - 3, 62 * ratio, 6);
     } else {
-      // Open breached threshold
       const pulse = 0.4 + Math.sin(nowSec * 6) * 0.25;
       ctx.strokeStyle = `rgba(239, 68, 68, ${pulse})`;
       ctx.setLineDash([9, 6]);
@@ -534,7 +625,7 @@ export function renderZombieSiegeFrame(
       ctx.fillStyle = '#FDE68A';
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(g.repairing ? 'REPAIRING (+$12)...' : 'HOLD [E] REPAIR GATE', def.repairX, def.repairY);
+      ctx.fillText(g.repairing ? 'REPAIRING (+$)...' : 'HOLD [E] REPAIR GATE', def.repairX, def.repairY);
     }
   }
 
@@ -572,36 +663,30 @@ export function renderZombieSiegeFrame(
     drawZombie(ctx, snap.zombies[i], nowSec);
   }
 
-  // 8. Players
+  // 8. Players (with full custom Skins, Hats, Weapon Finishes & Movement Auras!)
   for (let i = 0; i < snap.players.length; i++) {
     drawPlayer(ctx, snap.players[i], snap.players[i].id === selfPlayerId, nowSec);
   }
 
-  // 9. Elevated Corner Watchtower Turrets (drawn ABOVE walls/units to convey height!)
+  // 9. Elevated Watchtower Turrets (up to 8 pads, Mk 1..20, shoot OVER walls!)
   if (snap.turretsEnabled) {
     for (const t of snap.turrets) {
       const near = selfP && !selfP.dead && Math.hypot(selfP.x - t.x, selfP.y - t.y) <= 74;
-      const range = t.level === 3 ? 650 : t.level === 2 ? 550 : 460;
+      const range = Math.round(470 * Math.max(1, layout.scale * 0.92) + Math.max(0, t.level - 1) * 32);
+      const tierCol = t.level > 0 ? getTierBadgeColor(t.level) : 'rgba(148, 163, 184, 0.35)';
 
-      // Subtle range preview ring when standing near tower pad
       if (near) {
-        ctx.strokeStyle = t.level > 0 ? 'rgba(56, 189, 248, 0.22)' : 'rgba(245, 158, 11, 0.2)';
+        ctx.strokeStyle = t.level > 0 ? `${tierCol}44` : 'rgba(245, 158, 11, 0.22)';
         ctx.setLineDash([8, 8]);
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(t.x, t.y, t.level > 0 ? range : 460, 0, Math.PI * 2);
+        ctx.arc(t.x, t.y, range, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
       }
 
-      // Faint lock-on laser sightline over walls when firing
       if (t.level > 0 && t.ammo > 0 && typeof t.tx === 'number' && typeof t.ty === 'number') {
-        ctx.strokeStyle =
-          t.level === 3
-            ? 'rgba(245, 158, 11, 0.24)'
-            : t.level === 2
-              ? 'rgba(52, 211, 153, 0.22)'
-              : 'rgba(56, 189, 248, 0.2)';
+        ctx.strokeStyle = `${tierCol}38`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(t.x, t.y);
@@ -609,29 +694,19 @@ export function renderZombieSiegeFrame(
         ctx.stroke();
       }
 
-      // Steel watchtower scaffold shadow + octagonal elevated platform
       ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
       ctx.beginPath();
       ctx.arc(t.x + 5, t.y + 6, 27, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = t.level > 0 ? '#1E293B' : 'rgba(15, 23, 42, 0.84)';
-      ctx.strokeStyle = near
-        ? '#38BDF8'
-        : t.level === 3
-          ? '#F59E0B'
-          : t.level === 2
-            ? '#34D399'
-            : t.level === 1
-              ? '#38BDF8'
-              : 'rgba(148, 163, 184, 0.35)';
+      ctx.strokeStyle = near ? '#38BDF8' : tierCol;
       ctx.lineWidth = near ? 3 : 2.5;
       ctx.beginPath();
       ctx.arc(t.x, t.y, 26, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Tower corner struts
       ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -647,22 +722,25 @@ export function renderZombieSiegeFrame(
         ctx.textAlign = 'center';
         ctx.fillText('TOWER', t.x, t.y - 3);
         ctx.fillStyle = '#F59E0B';
-        ctx.fillText(`$${TURRET_COSTS[0]}`, t.x, t.y + 10);
+        ctx.fillText(formatCash(getTurretUpgradeCost(0)), t.x, t.y + 10);
       } else {
-        // Rotating elevated turret gun mount
         ctx.save();
         ctx.translate(t.x, t.y);
         ctx.rotate(t.aim);
         ctx.fillStyle = '#334155';
         ctx.fillRect(-12, -12, 24, 24);
-        ctx.strokeStyle = '#94A3B8';
-        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = tierCol;
+        ctx.lineWidth = 1.6;
         ctx.strokeRect(-12, -12, 24, 24);
 
-        const gunCol = t.level === 3 ? '#F59E0B' : t.level === 2 ? '#34D399' : '#38BDF8';
-        ctx.fillStyle = gunCol;
-        if (t.level === 3) {
-          // Heavy mortar twin-pod
+        ctx.fillStyle = tierCol;
+        if (t.level >= 10) {
+          // Quad Omega Siege Pod
+          ctx.fillRect(6, -11, 22, 4);
+          ctx.fillRect(6, -5, 24, 4);
+          ctx.fillRect(6, 1, 24, 4);
+          ctx.fillRect(6, 7, 22, 4);
+        } else if (t.level >= 3) {
           ctx.fillRect(6, -9, 20, 6);
           ctx.fillRect(6, 3, 20, 6);
           ctx.fillStyle = '#FEF08A';
@@ -674,33 +752,35 @@ export function renderZombieSiegeFrame(
         }
         ctx.restore();
 
-        // Ammo bar under tower
         const ammoRatio = t.maxAmmo > 0 ? t.ammo / t.maxAmmo : 0;
         ctx.fillStyle = 'rgba(0,0,0,0.75)';
         ctx.fillRect(t.x - 20, t.y + 29, 40, 5);
         ctx.fillStyle = ammoRatio > 0.25 ? '#38BDF8' : '#F87171';
         ctx.fillRect(t.x - 20, t.y + 29, 40 * ammoRatio, 5);
 
-        ctx.fillStyle = '#F8FAFC';
+        ctx.fillStyle = tierCol;
         ctx.font = '800 10px system-ui, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(`TOWER MK ${t.level}`, t.x, t.y - 32);
+        ctx.fillText(`MK ${t.level}`, t.x, t.y - 32);
       }
 
       if (near) {
         ctx.fillStyle = '#BAE6FD';
         ctx.font = '700 11px system-ui, sans-serif';
         ctx.textAlign = 'center';
+        const upgCost = getTurretUpgradeCost(t.level);
         const prompt =
-          t.level < 3
-            ? `[E] ${t.level === 0 ? 'Build Watchtower' : `Upgrade Mk ${t.level + 1}`} ($${TURRET_COSTS[t.level]})`
-            : `[E] Refill Tower ($${AMMO_COST})`;
+          t.level === 0
+            ? `[E] Build Tower (${formatCash(upgCost)})`
+            : t.level < MAX_UPGRADE_TIER
+              ? `[E] Upgrade Mk ${t.level + 1} (${formatCash(upgCost)}) • Refill $${AMMO_COST}`
+              : `[E] MAX MK 20 • Refill ($${AMMO_COST})`;
         ctx.fillText(prompt, t.x, t.y + 46);
       }
     }
   }
 
-  // 10. Projectiles (Watchtower elevated rounds drawn bright over walls!)
+  // 10. Projectiles
   for (let i = 0; i < snap.projs.length; i++) {
     const pr = snap.projs[i];
     if (pr.kind === 'plasma' || pr.kind === 'turret_rocket') {
@@ -729,16 +809,14 @@ export function renderZombieSiegeFrame(
     }
   }
 
-  // 11. Lobbed Frag Grenades (parabolic height arc + pulsing blast warning ring!)
+  // 11. Lobbed Frag Grenades
   for (let i = 0; i < snap.grenades.length; i++) {
     const g = snap.grenades[i];
-    // Ground shadow
     ctx.fillStyle = 'rgba(0,0,0,0.45)';
     ctx.beginPath();
     ctx.arc(g.x, g.y + 4, 6 + (1 - g.z) * 3, 0, Math.PI * 2);
     ctx.fill();
 
-    // Danger blast indicator ring as fuse nears detonation
     if (g.fuse > 0.35) {
       const alpha = 0.25 + g.fuse * 0.55;
       ctx.strokeStyle = `rgba(255, 107, 43, ${alpha})`;
@@ -748,7 +826,6 @@ export function renderZombieSiegeFrame(
       ctx.stroke();
     }
 
-    // Elevated grenade body
     const liftY = g.z * 38;
     ctx.fillStyle = '#FB923C';
     ctx.beginPath();
@@ -760,23 +837,26 @@ export function renderZombieSiegeFrame(
     ctx.fill();
   }
 
-  // 12. Railgun Beams
+  // 12. Railgun Beams (colored by operator tracer skin!)
   for (let i = 0; i < vfx.beams.length; i++) {
     const b = vfx.beams[i];
     const alpha = Math.max(0, b.life / b.maxLife);
-    ctx.strokeStyle = `rgba(56, 189, 248, ${alpha * 0.45})`;
+    ctx.strokeStyle = b.c;
+    ctx.globalAlpha = alpha * 0.48;
     ctx.lineWidth = 12 * alpha;
     ctx.beginPath();
     ctx.moveTo(b.x1, b.y1);
     ctx.lineTo(b.x2, b.y2);
     ctx.stroke();
 
-    ctx.strokeStyle = `rgba(224, 242, 254, ${alpha})`;
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = '#F8FAFC';
     ctx.lineWidth = 3.5 * alpha;
     ctx.beginPath();
     ctx.moveTo(b.x1, b.y1);
     ctx.lineTo(b.x2, b.y2);
     ctx.stroke();
+    ctx.globalAlpha = 1;
   }
 
   // 13. Shockwave Rings
@@ -804,15 +884,15 @@ export function renderZombieSiegeFrame(
   }
   ctx.globalAlpha = 1;
 
-  // Nuke screen flash
+  // Gentle nuke flash (no shake)
   if (vfx.nukeFlash > 0) {
-    ctx.fillStyle = `rgba(254, 240, 138, ${vfx.nukeFlash * 0.55})`;
-    ctx.fillRect(0, 0, ARENA_W, ARENA_H);
+    ctx.fillStyle = `rgba(254, 240, 138, ${vfx.nukeFlash * 0.42})`;
+    ctx.fillRect(0, 0, layout.arenaW, layout.arenaH);
   }
 
   // 15. Hardcore Night Dynamic Flashlight Cone Lighting
   if (snap.mode === 'Hardcore Night') {
-    renderHardcoreNightMask(ctx, snap, vfx);
+    renderHardcoreNightMask(ctx, snap, vfx, layout);
   }
 
   // 16. Floating Texts
@@ -829,7 +909,110 @@ export function renderZombieSiegeFrame(
   ctx.globalAlpha = 1;
 
   ctx.restore();
+
+  // 17. Lightweight Tactical Minimap Radar (screen-space, bottom-left above weapon bar)
+  if (showMinimap) {
+    drawTacticalMinimap(ctx, width, height, snap, layout, selfPlayerId, offsetX, offsetY, scale);
+  }
+
   return { scale, offsetX, offsetY };
+}
+
+function drawTacticalMinimap(
+  ctx: CanvasRenderingContext2D,
+  screenW: number,
+  screenH: number,
+  snap: HostSnapshotPacket,
+  layout: ArenaLayout,
+  selfPlayerId: string,
+  offsetX: number,
+  offsetY: number,
+  scale: number
+): void {
+  const mapW = 166;
+  const mapH = Math.round(mapW * (layout.arenaH / layout.arenaW));
+  const mx = 14;
+  const my = Math.max(80, screenH - mapH - 96);
+  const sx = mapW / layout.arenaW;
+  const sy = mapH / layout.arenaH;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(8, 11, 17, 0.86)';
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(mx, my, mapW, mapH, 8);
+  ctx.fill();
+  ctx.stroke();
+
+  // Compound box
+  ctx.fillStyle = 'rgba(30, 41, 59, 0.72)';
+  ctx.fillRect(
+    mx + layout.compoundLeft * sx,
+    my + layout.compoundTop * sy,
+    (layout.compoundRight - layout.compoundLeft) * sx,
+    (layout.compoundBottom - layout.compoundTop) * sy
+  );
+
+  // Walls
+  ctx.fillStyle = '#64748B';
+  for (const w of layout.walls) {
+    ctx.fillRect(mx + w.x * sx, my + w.y * sy, Math.max(2, w.w * sx), Math.max(2, w.h * sy));
+  }
+
+  // Gates
+  for (let i = 0; i < layout.gates.length; i++) {
+    const def = layout.gates[i];
+    const g = snap.gates[i];
+    ctx.fillStyle = !g || g.hp <= 0 ? '#EF4444' : '#34D399';
+    ctx.fillRect(mx + def.x * sx, my + def.y * sy, Math.max(2, def.w * sx), Math.max(2, def.h * sy));
+  }
+
+  // Turrets
+  for (const t of snap.turrets) {
+    if (t.level <= 0) continue;
+    ctx.fillStyle = '#38BDF8';
+    ctx.fillRect(mx + t.x * sx - 2, my + t.y * sy - 2, 4, 4);
+  }
+
+  // Pickups
+  ctx.fillStyle = '#FACC15';
+  for (const pk of snap.pickups) {
+    ctx.fillRect(mx + pk.x * sx - 1.5, my + pk.y * sy - 1.5, 3, 3);
+  }
+
+  // Zombies
+  for (const z of snap.zombies) {
+    ctx.fillStyle = z.k === 'juggernaut' ? '#F59E0B' : '#EF4444';
+    const sz = z.k === 'juggernaut' ? 4 : 2;
+    ctx.fillRect(mx + z.x * sx - sz * 0.5, my + z.y * sy - sz * 0.5, sz, sz);
+  }
+
+  // Players
+  for (const p of snap.players) {
+    if (p.dead) continue;
+    ctx.fillStyle = p.id === selfPlayerId ? '#FFFFFF' : p.downed ? '#F87171' : '#34D399';
+    ctx.beginPath();
+    ctx.arc(mx + p.x * sx, my + p.y * sy, p.id === selfPlayerId ? 3.2 : 2.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Current viewport box when zoomed in
+  const vx0 = Math.max(0, -offsetX / scale);
+  const vy0 = Math.max(0, -offsetY / scale);
+  const vw = Math.min(layout.arenaW - vx0, screenW / scale);
+  const vh = Math.min(layout.arenaH - vy0, screenH / scale);
+  if (vw < layout.arenaW * 0.98 || vh < layout.arenaH * 0.98) {
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx + vx0 * sx, my + vy0 * sy, vw * sx, vh * sy);
+  }
+
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+  ctx.font = '700 9px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`SECTOR ${layout.areaLevel} • ${layout.arenaW}×${layout.arenaH}`, mx + 6, my + 11);
+  ctx.restore();
 }
 
 function drawPickup(ctx: CanvasRenderingContext2D, pk: PickupSnap, nowSec: number): void {
@@ -855,10 +1038,8 @@ function drawPickup(ctx: CanvasRenderingContext2D, pk: PickupSnap, nowSec: numbe
             ? 'NUKE'
             : '+HP';
 
-  // Blink when about to expire
   if (pk.t < 3.5 && Math.floor(nowSec * 10) % 2 === 0) return;
 
-  // Outer halo ring (no shadowBlur!)
   ctx.fillStyle = `${col}26`;
   ctx.beginPath();
   ctx.arc(pk.x, pk.y + bob, 20, 0, Math.PI * 2);
@@ -914,7 +1095,6 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
               ? '#475569'
               : '#4D7C0F';
 
-  // Outstretched arms
   const sway = Math.sin(nowSec * (z.k === 'runner' || isCharger ? 15 : 8) + z.id) * 3;
   ctx.strokeStyle = bodyCol;
   ctx.lineWidth = isBoss ? 9 : isCharger ? 6.5 : 4.5;
@@ -926,7 +1106,6 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
   ctx.lineTo(r + 6, r * 0.45 - sway);
   ctx.stroke();
 
-  // Body circle
   ctx.fillStyle = bodyCol;
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
@@ -939,7 +1118,6 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
     ctx.arc(0, 0, r * 0.55, 0, Math.PI * 2);
     ctx.fill();
   } else if (isCharger && !z.fl) {
-    // Heavy front battering-ram plate
     ctx.strokeStyle = '#FB7185';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -953,7 +1131,6 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
     ctx.stroke();
   }
 
-  // Eyes
   ctx.fillStyle = z.k === 'spitter' ? '#D9F99D' : '#FEF08A';
   ctx.fillRect(r * 0.35, -5, 4, 3);
   ctx.fillRect(r * 0.35, 2, 4, 3);
@@ -970,7 +1147,7 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
   if (z.hp < z.mhp) {
     const bw = isBoss ? 68 : isCharger ? 36 : 26;
     const bh = isBoss ? 6 : 3.5;
-    const ratio = Math.max(0, z.hp / z.mhp);
+    const ratio = Math.max(0.02, z.hp / z.mhp);
     ctx.fillStyle = 'rgba(0,0,0,0.72)';
     ctx.fillRect(z.x - bw * 0.5, z.y - r - 10, bw, bh);
     ctx.fillStyle = isBoss ? '#F59E0B' : '#EF4444';
@@ -978,11 +1155,89 @@ function drawZombie(ctx: CanvasRenderingContext2D, z: ZombieSnap, nowSec: number
   }
 }
 
+function drawPlayerAura(ctx: CanvasRenderingContext2D, aura: PlayerSnap['cos']['aura'], nowSec: number): void {
+  if (aura === 'none') return;
+  if (aura === 'embers') {
+    const pulse = 0.28 + Math.sin(nowSec * 7) * 0.14;
+    ctx.strokeStyle = `rgba(255, 107, 43, ${pulse})`;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 3; k++) {
+      const a = nowSec * 2.6 + (k * Math.PI * 2) / 3;
+      ctx.fillStyle = k === 0 ? '#FDE047' : '#FF6B2B';
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 23, Math.sin(a) * 23, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (aura === 'frost') {
+    ctx.save();
+    ctx.rotate(nowSec * 0.9);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3;
+      const x = Math.cos(a) * 23;
+      const y = Math.sin(a) * 23;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  } else if (aura === 'cyber') {
+    ctx.save();
+    ctx.rotate(nowSec * 2.1);
+    ctx.strokeStyle = 'rgba(46, 230, 166, 0.65)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 0.65);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(34, 211, 238, 0.65)';
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, Math.PI, Math.PI * 1.65);
+    ctx.stroke();
+    ctx.restore();
+  } else if (aura === 'void') {
+    ctx.strokeStyle = 'rgba(168, 85, 247, 0.32)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.stroke();
+    for (let k = 0; k < 2; k++) {
+      const a = nowSec * 3.4 + k * Math.PI;
+      ctx.fillStyle = k === 0 ? '#E879F9' : '#A855F7';
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * 23, Math.sin(a) * 23, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (aura === 'royal') {
+    ctx.save();
+    ctx.rotate(-nowSec * 1.3);
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.arc(0, 0, 23, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+}
+
 function drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerSnap, isSelf: boolean, nowSec: number): void {
   if (p.dead) return;
+  const cos = p.cos ?? { skin: 'default', hat: 'visor', tracer: 'standard', aura: 'none' };
 
   ctx.save();
   ctx.translate(p.x, p.y);
+
+  // Movement Aura underneath operator
+  if (!p.downed) {
+    drawPlayerAura(ctx, cos.aura, nowSec);
+  }
 
   if (p.downed) {
     const pulse = 0.4 + Math.sin(nowSec * 9) * 0.35;
@@ -1001,31 +1256,149 @@ function drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerSnap, isSelf: boolea
     }
   }
 
-  if (p.invuln > 0 && Math.floor(nowSec * 16) % 2 === 0) {
+  if (p.off) {
+    ctx.globalAlpha = 0.38;
+  } else if (p.invuln > 0 && Math.floor(nowSec * 16) % 2 === 0) {
     ctx.globalAlpha = 0.55;
   }
 
   ctx.rotate(p.aim);
 
-  const weapCol = WEAPON_DEFS[p.weap]?.color ?? '#E2E8F0';
+  // Weapon with cosmetic finish
+  const baseWeapCol = WEAPON_DEFS[p.weap]?.color ?? '#E2E8F0';
+  const weapCol = getTracerColor(cos.tracer, baseWeapCol);
   const gunLen = p.weap === 'railgun' ? 25 : p.weap === 'minigun' ? 24 : p.weap === 'rifle' ? 21 : 17;
   ctx.fillStyle = '#0F172A';
   ctx.fillRect(6, p.weap === 'minigun' ? -6 : -4, gunLen, p.weap === 'minigun' ? 12 : 8);
   ctx.fillStyle = weapCol;
   ctx.fillRect(10, -2, gunLen - 5, 4);
 
-  // Body
-  ctx.fillStyle = p.downed ? '#7F1D1D' : p.color;
+  // Operator Body Skin
+  let fillBody = p.color;
+  let trimCol = isSelf ? '#FFFFFF' : '#0F172A';
+  let stripeCol = '';
+
+  if (p.downed) {
+    fillBody = '#7F1D1D';
+  } else if (cos.skin === 'specops') {
+    fillBody = '#1E293B';
+    trimCol = '#FF6B2B';
+    stripeCol = '#334155';
+  } else if (cos.skin === 'ronin') {
+    fillBody = '#B91C1C';
+    trimCol = '#22D3EE';
+    stripeCol = '#0F172A';
+  } else if (cos.skin === 'hazmat') {
+    fillBody = '#EAB308';
+    trimCol = '#1F2937';
+    stripeCol = '#111827';
+  } else if (cos.skin === 'cryo') {
+    fillBody = '#BAE6FD';
+    trimCol = '#0284C7';
+    stripeCol = '#38BDF8';
+  } else if (cos.skin === 'molten') {
+    fillBody = '#292524';
+    trimCol = '#F97316';
+    stripeCol = '#EA580C';
+  } else if (cos.skin === 'phantom') {
+    fillBody = '#4C1D95';
+    trimCol = '#E879F9';
+    stripeCol = '#7E22CE';
+  } else if (cos.skin === 'prestige') {
+    fillBody = '#F59E0B';
+    trimCol = '#FEF08A';
+    stripeCol = '#34D399';
+  }
+
+  ctx.fillStyle = fillBody;
   ctx.beginPath();
   ctx.arc(0, 0, 16, 0, Math.PI * 2);
   ctx.fill();
-  ctx.strokeStyle = p.perkJugg ? '#FB7185' : isSelf ? '#FFFFFF' : '#0F172A';
-  ctx.lineWidth = isSelf ? 3 : 2;
+
+  // Skin shoulder/core accent
+  if (stripeCol && !p.downed) {
+    ctx.fillStyle = stripeCol;
+    ctx.fillRect(-10, -13, 8, 5);
+    ctx.fillRect(-10, 8, 8, 5);
+  }
+
+  ctx.strokeStyle = p.perkJugg > 0 && cos.skin === 'default' ? '#FB7185' : trimCol;
+  ctx.lineWidth = isSelf ? 3 : 2.2;
   ctx.stroke();
 
-  // Visor
-  ctx.fillStyle = '#0F172A';
-  ctx.fillRect(6, -6, 6, 12);
+  // Headgear / Visor Accessory
+  if (cos.hat === 'nvg') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(5, -8, 6, 16);
+    ctx.fillStyle = '#4ADE80';
+    ctx.fillRect(9, -7, 4, 3.5);
+    ctx.fillRect(9, -1.7, 4, 3.5);
+    ctx.fillRect(9, 3.5, 4, 3.5);
+  } else if (cos.hat === 'crown') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -5, 5, 10);
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.moveTo(-6, -8);
+    ctx.lineTo(2, -10);
+    ctx.lineTo(0, -4);
+    ctx.lineTo(5, 0);
+    ctx.lineTo(0, 4);
+    ctx.lineTo(2, 10);
+    ctx.lineTo(-6, 8);
+    ctx.closePath();
+    ctx.fill();
+  } else if (cos.hat === 'horns') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -6, 5, 12);
+    ctx.strokeStyle = '#EF4444';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(0, -11);
+    ctx.quadraticCurveTo(9, -16, 14, -10);
+    ctx.moveTo(0, 11);
+    ctx.quadraticCurveTo(9, 16, 14, 10);
+    ctx.stroke();
+  } else if (cos.hat === 'halo') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -6, 5, 12);
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.arc(-4, 0, 11, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (cos.hat === 'beret') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -5, 5, 10);
+    ctx.fillStyle = '#991B1B';
+    ctx.beginPath();
+    ctx.ellipse(-2, -3, 12, 9, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.arc(3, -5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (cos.hat === 'skull') {
+    ctx.fillStyle = '#F8FAFC';
+    ctx.beginPath();
+    ctx.arc(4, 0, 8.5, -Math.PI * 0.55, Math.PI * 0.55);
+    ctx.fill();
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -5, 3.5, 3);
+    ctx.fillRect(6, 2, 3.5, 3);
+  } else if (cos.hat === 'mohawk') {
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -6, 5, 12);
+    ctx.fillStyle = '#EC4899';
+    ctx.fillRect(-13, -3, 21, 6);
+    ctx.fillStyle = '#22D3EE';
+    ctx.fillRect(-10, -1.5, 15, 3);
+  } else {
+    // Classic tactical visor
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(6, -6, 6, 12);
+  }
 
   ctx.restore();
   ctx.globalAlpha = 1;
@@ -1033,8 +1406,12 @@ function drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerSnap, isSelf: boolea
   // Name & HP bar
   ctx.font = '700 11px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = p.downed ? '#FCA5A5' : isSelf ? '#FFFFFF' : '#CBD5E1';
-  ctx.fillText(p.downed ? `DOWN (${Math.ceil(p.bleed)}s) [E]` : p.name, p.x, p.y - 26);
+  ctx.fillStyle = p.off ? '#94A3B8' : p.downed ? '#FCA5A5' : isSelf ? '#FFFFFF' : '#CBD5E1';
+  ctx.fillText(
+    p.off ? `${p.name} (SAVED)` : p.downed ? `DOWN (${Math.ceil(p.bleed)}s) [E]` : p.name,
+    p.x,
+    p.y - 26
+  );
 
   if (!p.downed) {
     const ratio = Math.max(0, p.hp / p.maxHp);
@@ -1053,11 +1430,13 @@ function drawPlayer(ctx: CanvasRenderingContext2D, p: PlayerSnap, isSelf: boolea
 function renderHardcoreNightMask(
   ctx: CanvasRenderingContext2D,
   snap: HostSnapshotPacket,
-  vfx: VfxState
+  vfx: VfxState,
+  layout: ArenaLayout
 ): void {
-  const nw = ARENA_W * 0.5;
-  const nh = ARENA_H * 0.5;
-  if (!vfx.nightCanvas) {
+  // Cap offscreen mask dimensions so massive expanded arenas stay locked 60 FPS!
+  const nw = Math.min(960, Math.round(layout.arenaW * 0.5));
+  const nh = Math.min(600, Math.round(layout.arenaH * 0.5));
+  if (!vfx.nightCanvas || vfx.nightCanvas.width !== nw || vfx.nightCanvas.height !== nh) {
     vfx.nightCanvas = document.createElement('canvas');
     vfx.nightCanvas.width = nw;
     vfx.nightCanvas.height = nh;
@@ -1065,6 +1444,9 @@ function renderHardcoreNightMask(
   }
   const nctx = vfx.nightCtx;
   if (!nctx || !vfx.nightCanvas) return;
+
+  const sx = nw / layout.arenaW;
+  const sy = nh / layout.arenaH;
 
   nctx.globalCompositeOperation = 'source-over';
   nctx.fillStyle = 'rgba(2, 6, 14, 0.92)';
@@ -1074,19 +1456,20 @@ function renderHardcoreNightMask(
 
   for (const p of snap.players) {
     if (p.dead) continue;
-    const px = p.x * 0.5;
-    const py = p.y * 0.5;
+    const px = p.x * sx;
+    const py = p.y * sy;
 
-    const halo = nctx.createRadialGradient(px, py, 10, px, py, 78);
+    const haloR = 156 * sx;
+    const halo = nctx.createRadialGradient(px, py, 10 * sx, px, py, haloR);
     halo.addColorStop(0, 'rgba(0,0,0,0.95)');
     halo.addColorStop(1, 'rgba(0,0,0,0)');
     nctx.fillStyle = halo;
     nctx.beginPath();
-    nctx.arc(px, py, 78, 0, Math.PI * 2);
+    nctx.arc(px, py, haloR, 0, Math.PI * 2);
     nctx.fill();
 
-    const coneLen = p.downed ? 125 : 265;
-    const grad = nctx.createRadialGradient(px, py, 8, px, py, coneLen);
+    const coneLen = (p.downed ? 250 : 540) * sx;
+    const grad = nctx.createRadialGradient(px, py, 8 * sx, px, py, coneLen);
     grad.addColorStop(0, 'rgba(0,0,0,1)');
     grad.addColorStop(0.7, 'rgba(0,0,0,0.85)');
     grad.addColorStop(1, 'rgba(0,0,0,0)');
@@ -1098,37 +1481,38 @@ function renderHardcoreNightMask(
     nctx.fill();
   }
 
-  // Elevated Watchtowers illuminate their perimeter zone
   for (const t of snap.turrets) {
     if (t.level <= 0) continue;
-    const tx = t.x * 0.5;
-    const ty = t.y * 0.5;
-    const g = nctx.createRadialGradient(tx, ty, 8, tx, ty, 115);
+    const tx = t.x * sx;
+    const ty = t.y * sy;
+    const rad = 230 * sx;
+    const g = nctx.createRadialGradient(tx, ty, 8 * sx, tx, ty, rad);
     g.addColorStop(0, 'rgba(0,0,0,0.9)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     nctx.fillStyle = g;
     nctx.beginPath();
-    nctx.arc(tx, ty, 115, 0, Math.PI * 2);
+    nctx.arc(tx, ty, rad, 0, Math.PI * 2);
     nctx.fill();
   }
 
-  for (const st of STATIONS) {
-    const sx = st.x * 0.5;
-    const sy = st.y * 0.5;
-    const g = nctx.createRadialGradient(sx, sy, 4, sx, sy, 52);
+  for (const st of layout.stations) {
+    const px = st.x * sx;
+    const py = st.y * sy;
+    const rad = 104 * sx;
+    const g = nctx.createRadialGradient(px, py, 4 * sx, px, py, rad);
     g.addColorStop(0, 'rgba(0,0,0,0.65)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     nctx.fillStyle = g;
     nctx.beginPath();
-    nctx.arc(sx, sy, 52, 0, Math.PI * 2);
+    nctx.arc(px, py, rad, 0, Math.PI * 2);
     nctx.fill();
   }
 
   for (const r of vfx.rings) {
-    const rx = r.x * 0.5;
-    const ry = r.y * 0.5;
-    const rad = Math.max(40, r.r * 0.9);
-    const g = nctx.createRadialGradient(rx, ry, 5, rx, ry, rad);
+    const rx = r.x * sx;
+    const ry = r.y * sy;
+    const rad = Math.max(40, r.r * 1.8) * sx;
+    const g = nctx.createRadialGradient(rx, ry, 5 * sx, rx, ry, rad);
     g.addColorStop(0, 'rgba(0,0,0,0.95)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
     nctx.fillStyle = g;
@@ -1137,5 +1521,5 @@ function renderHardcoreNightMask(
     nctx.fill();
   }
 
-  ctx.drawImage(vfx.nightCanvas, 0, 0, ARENA_W, ARENA_H);
+  ctx.drawImage(vfx.nightCanvas, 0, 0, layout.arenaW, layout.arenaH);
 }

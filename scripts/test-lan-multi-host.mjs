@@ -106,6 +106,38 @@ try {
   assert.ok(hostARoomState.chat.some((m) => m.text === 'Hello over Wi-Fi!'), 'Chat must sync to host');
   assert.ok(clientCPackets.some((p) => p.payload?.kind === 'shot'), 'Game packets must relay over LAN WebSocket');
 
+  // 4. Mid-match disconnect & rejoin preserves seat, team & saved progress!
+  clientC.setSelfTeam('B');
+  await new Promise((r) => setTimeout(r, 120));
+  hostA.hostSetStatus('playing');
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(clientCRoomState.status, 'playing', 'ClientC should enter playing state');
+
+  // Simulate ClientC closing the app mid-match
+  clientC.leaveOrCloseRoom();
+  await new Promise((r) => setTimeout(r, 220));
+  const savedCharlie = hostARoomState.players.find((p) => p.id === 'p-c');
+  assert.ok(savedCharlie, 'Host must preserve disconnected player seat during active match');
+  assert.equal(savedCharlie.disconnected, true, 'Disconnected player must be marked disconnected=true');
+  assert.equal(savedCharlie.team, 'B', 'Disconnected player team must be preserved');
+
+  // Beacon should advertise p-c as eligible to rejoin saved seat
+  hostA.broadcastBeacon();
+  await new Promise((r) => setTimeout(r, 350));
+  const hostAPeer = clientCPeers.find((p) => p.peerName === 'HostAlpha');
+  assert.ok(
+    hostAPeer?.hostedRoom?.disconnectedPlayerIds?.includes('p-c'),
+    'UDP beacon must advertise saved disconnected playerId for Rejoin Match button'
+  );
+
+  // ClientC reopens and rejoins the in-progress match
+  const rejoined = await clientC.joinRoom('127.0.0.1', roomA.wsPort);
+  await new Promise((r) => setTimeout(r, 150));
+  assert.equal(rejoined.status, 'playing', 'Rejoined client must enter live match directly');
+  const restoredCharlie = hostARoomState.players.find((p) => p.id === 'p-c');
+  assert.equal(restoredCharlie?.disconnected, false, 'Rejoined player must be marked connected again');
+  assert.equal(restoredCharlie?.team, 'B', 'Rejoined player must keep original team');
+
   console.log('ALL_MULTI_HOST_LAN_AND_P2P_DISCOVERY_TESTS_PASSED');
 } finally {
   clientC.shutdown();

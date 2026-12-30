@@ -59,7 +59,8 @@ function mapRoomPlayers(room: BuiltInGameProps['room']): PlayerMeta[] {
     color: p.avatarColor || '#2DD4BF',
     badge: p.avatarBadge || p.name.slice(0, 2).toUpperCase(),
     isBot: p.isBot,
-    isHost: p.isHost
+    isHost: p.isHost,
+    disconnected: Boolean(p.disconnected)
   }));
 }
 

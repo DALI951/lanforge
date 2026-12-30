@@ -169,8 +169,39 @@ export class MiniGolfHostSim {
   }
 
   syncLobbyPlayers(lobbyPlayers: PlayerMeta[]): void {
-    const prevIds = new Set(this.basePlayers.map((p) => p.id));
-    this.basePlayers = [...lobbyPlayers];
+    const prevById = new Map(this.basePlayers.map((p) => [p.id, p]));
+    const incomingById = new Map(lobbyPlayers.map((p) => [p.id, p]));
+    const merged: PlayerMeta[] = [];
+    const seen = new Set<string>();
+
+    // NEVER delete a disconnected player's ball or scorecard — merge while preserving match data!
+    for (const prev of this.basePlayers) {
+      seen.add(prev.id);
+      const inc = incomingById.get(prev.id);
+      if (inc) {
+        const wasDisc = Boolean(prev.disconnected);
+        const nowDisc = Boolean(inc.disconnected);
+        if (nowDisc || (wasDisc && !nowDisc)) {
+          // Clear sequence dedupers on disconnect & rejoin so restarted client putts/power-ups work immediately
+          this.seenClientSeqs.delete(`${prev.id}:putt`);
+          this.seenClientSeqs.delete(`${prev.id}:pu`);
+        }
+        merged.push({ ...prev, ...inc, disconnected: nowDisc });
+      } else {
+        this.seenClientSeqs.delete(`${prev.id}:putt`);
+        this.seenClientSeqs.delete(`${prev.id}:pu`);
+        merged.push({ ...prev, disconnected: true });
+      }
+    }
+
+    for (const inc of lobbyPlayers) {
+      if (!seen.has(inc.id)) {
+        seen.add(inc.id);
+        merged.push({ ...inc, disconnected: Boolean(inc.disconnected) });
+      }
+    }
+
+    this.basePlayers = merged;
     const humans = this.basePlayers.filter((p) => !p.isBot);
     const keepPractice = humans.length === 1 && this.practiceBotCount > 0;
     const extras: PlayerMeta[] = [];
@@ -192,10 +223,12 @@ export class MiniGolfHostSim {
 
     this.players = [...this.basePlayers, ...extras];
     const validIds = new Set(this.players.map((p) => p.id));
-    // Remove departed balls & scorecard entries
-    this.balls = this.balls.filter((b) => validIds.has(b.id));
+    // Only prune disabled practice bots; NEVER drop human balls or scorecard entries!
+    this.balls = this.balls.filter((b) => validIds.has(b.id) || !b.id.startsWith('practice-bot-'));
     for (const key of Object.keys(this.scorecard)) {
-      if (!validIds.has(key)) delete this.scorecard[key];
+      if (!validIds.has(key) && key.startsWith('practice-bot-')) {
+        delete this.scorecard[key];
+      }
     }
     // Add newly joined players cleanly onto current hole tee
     const hole = this.currentHole;
@@ -204,8 +237,16 @@ export class MiniGolfHostSim {
       if (!this.balls.some((b) => b.id === p.id)) {
         this.balls.push(createInitialBall(p, hole, this.balls.length, this.players.length));
       }
-      if (!prevIds.has(p.id) && p.isBot) {
+      if (!prevById.has(p.id) && p.isBot) {
         this.ai.resetForHole(this.players.filter((x) => x.isBot).map((x) => x.id));
+      }
+    }
+
+    // If a disconnect leaves all remaining connected golfers finished on the current hole, complete it cleanly
+    if (this.phase === 'playing') {
+      const connectedBalls = this.balls.filter((b) => !this.players.find((p) => p.id === b.id)?.disconnected);
+      if (connectedBalls.length > 0 && connectedBalls.every((b) => b.finished)) {
+        this.finishHole();
       }
     }
   }
@@ -310,9 +351,15 @@ export class MiniGolfHostSim {
     }
     if (this.phase !== 'playing') return false;
     if (typeof seq === 'number') {
-      const prev = this.seenClientSeqs.get(`${playerId}:putt`) ?? -1;
+      const puttKey = `${playerId}:putt`;
+      if (seq === 1) {
+        // Client restarted/rejoined (shared clientSeqRef resets to 1): clear both putt & power-up seqs
+        this.seenClientSeqs.delete(puttKey);
+        this.seenClientSeqs.delete(`${playerId}:pu`);
+      }
+      const prev = this.seenClientSeqs.get(puttKey) ?? -1;
       if (seq > 1 && seq <= prev) return false;
-      this.seenClientSeqs.set(`${playerId}:putt`, seq);
+      this.seenClientSeqs.set(puttKey, seq);
     }
     const ball = this.balls.find((b) => b.id === playerId);
     if (!ball) return false;
@@ -326,9 +373,15 @@ export class MiniGolfHostSim {
   handlePowerUpInput(playerId: string, seq?: number): boolean {
     if (this.phase !== 'playing') return false;
     if (typeof seq === 'number') {
-      const prev = this.seenClientSeqs.get(`${playerId}:pu`) ?? -1;
-      if (seq <= prev) return false;
-      this.seenClientSeqs.set(`${playerId}:pu`, seq);
+      const puKey = `${playerId}:pu`;
+      if (seq === 1) {
+        // Client restarted/rejoined (shared clientSeqRef resets to 1): clear both putt & power-up seqs
+        this.seenClientSeqs.delete(`${playerId}:putt`);
+        this.seenClientSeqs.delete(puKey);
+      }
+      const prev = this.seenClientSeqs.get(puKey) ?? -1;
+      if (seq > 1 && seq <= prev) return false;
+      this.seenClientSeqs.set(puKey, seq);
     }
     const ball = this.balls.find((b) => b.id === playerId);
     if (!ball || ball.finished || !ball.heldPowerUp) return false;
@@ -435,8 +488,10 @@ export class MiniGolfHostSim {
       saveHoleBest(hole.id, ball.strokes, hole.par, ball.finishTimeMs, this.soloGhostRecord);
     }
 
-    // Start 15s countdown once FIRST ball sinks (when >1 players exist)
-    const activeRemaining = this.balls.filter((b) => !b.finished).length;
+    // Start 15s countdown once FIRST ball sinks (excluding disconnected golfers so they never stall connected players!)
+    const activeRemaining = this.balls.filter(
+      (b) => !b.finished && !this.players.find((p) => p.id === b.id)?.disconnected
+    ).length;
     if (activeRemaining > 0 && !this.countdownActive) {
       this.countdownActive = true;
       this.countdownRemaining = HOLE_COUNTDOWN_SECONDS;
@@ -552,7 +607,7 @@ export class MiniGolfHostSim {
           b.finished = true;
           b.finishTimeMs = Math.round(this.holeTimeMs) + 1500;
           b.totalTimeMs += b.finishTimeMs;
-          if (this.balls.every((x) => x.finished)) {
+          if (this.balls.every((x) => x.finished || Boolean(this.players.find((p) => p.id === x.id)?.disconnected))) {
             this.finishHole();
             break;
           } else if (!this.countdownActive) {

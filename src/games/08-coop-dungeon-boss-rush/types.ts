@@ -102,6 +102,7 @@ export interface SimHero {
   avatarColor: string;
   isBot: boolean;
   isHost: boolean;
+  disconnected: boolean;
   classId: HeroClassId;
   lockedClass: boolean;
   x: number;

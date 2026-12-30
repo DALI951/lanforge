@@ -51,6 +51,7 @@ interface DiscoveryPacket {
     maxPlayers: number;
     wsPort: number;
     status: 'lobby' | 'playing';
+    disconnectedPlayerIds?: string[];
   } | null;
 }
 
@@ -216,8 +217,11 @@ export class LanEngine {
     let hostedRoom: DiscoveryPacket['hostedRoom'] = null;
     if (this.hostRoom && this.hostWsPort > 0) {
       const game = games.find((g) => g.id === this.hostRoom!.gameId);
-      const humans = this.hostRoom.players.filter((p) => !p.isBot).length;
+      const humans = this.hostRoom.players.filter((p) => !p.isBot && !p.disconnected).length;
       const bots = this.hostRoom.players.filter((p) => p.isBot).length;
+      const disconnectedPlayerIds = this.hostRoom.players
+        .filter((p) => !p.isBot && p.disconnected)
+        .map((p) => p.id);
       hostedRoom = {
         roomId: this.hostRoom.roomId,
         roomName: this.hostRoom.roomName,
@@ -228,7 +232,8 @@ export class LanEngine {
         botCount: bots,
         maxPlayers: this.hostRoom.maxPlayers,
         wsPort: this.hostWsPort,
-        status: this.hostRoom.status
+        status: this.hostRoom.status,
+        disconnectedPlayerIds
       };
     }
 
@@ -346,10 +351,10 @@ export class LanEngine {
           if (type === 'join') {
             const pId = String(msg.playerId || crypto.randomUUID());
             const pName = String(msg.displayName || 'Guest').trim().slice(0, 20) || 'Guest';
-            const humansAndBots = this.hostRoom.players.length;
             const existingIdx = this.hostRoom.players.findIndex((p) => p.id === pId);
+            const activeSlots = this.hostRoom.players.filter((p) => !p.disconnected).length;
 
-            if (existingIdx === -1 && humansAndBots >= this.hostRoom.maxPlayers) {
+            if (existingIdx === -1 && activeSlots >= this.hostRoom.maxPlayers) {
               // Evict 1 bot if room is full of bots so real human can join!
               const botIdx = this.hostRoom.players.findIndex((p) => p.isBot);
               if (botIdx !== -1) {
@@ -361,30 +366,58 @@ export class LanEngine {
               }
             }
 
+            // If this player already has an older open socket, replace it cleanly
+            const prevSock = this.clientSockets.get(pId);
+            if (prevSock && prevSock !== ws) {
+              try {
+                prevSock.close();
+              } catch {
+                // Ignore stale socket close error
+              }
+            }
+
             boundPlayerId = pId;
             this.clientSockets.set(pId, ws);
 
-            const player: LobbyPlayer = {
-              id: pId,
-              name: pName,
-              avatarColor: String(msg.avatarColor || '#38BDF8'),
-              avatarBadge: pName.slice(0, 2).toUpperCase(),
-              isHost: false,
-              isBot: false,
-              ready: false,
-              team: 'FFA',
-              pingMs: 2,
-              appVersion: String(msg.appVersion || '1.0.0'),
-              connectedAt: Date.now()
-            };
-
             if (existingIdx !== -1) {
-              this.hostRoom.players[existingIdx] = player;
+              const prev = this.hostRoom.players[existingIdx];
+              const wasDisconnected = Boolean(prev.disconnected);
+              this.hostRoom.players[existingIdx] = {
+                ...prev,
+                name: pName,
+                avatarColor: String(msg.avatarColor || prev.avatarColor || '#38BDF8'),
+                avatarBadge: pName.slice(0, 2).toUpperCase(),
+                pingMs: 2,
+                appVersion: String(msg.appVersion || prev.appVersion || '1.0.0'),
+                disconnected: false
+              };
+              if (wasDisconnected) {
+                this.appendSystemChat(`${pName} rejoined the match with saved progress!`);
+              }
             } else {
+              const player: LobbyPlayer = {
+                id: pId,
+                name: pName,
+                avatarColor: String(msg.avatarColor || '#38BDF8'),
+                avatarBadge: pName.slice(0, 2).toUpperCase(),
+                isHost: false,
+                isBot: false,
+                ready: this.hostRoom.status === 'playing',
+                team: 'FFA',
+                pingMs: 2,
+                appVersion: String(msg.appVersion || '1.0.0'),
+                connectedAt: Date.now(),
+                disconnected: false
+              };
               this.hostRoom.players.push(player);
-              this.appendSystemChat(`${pName} joined the room over Wi-Fi.`);
+              this.appendSystemChat(
+                this.hostRoom.status === 'playing'
+                  ? `${pName} joined the match in progress over Wi-Fi.`
+                  : `${pName} joined the room over Wi-Fi.`
+              );
             }
             this.broadcastRoomState();
+            this.broadcastBeacon();
             return;
           }
 
@@ -441,13 +474,22 @@ export class LanEngine {
 
       ws.on('close', () => {
         if (!boundPlayerId || !this.hostRoom) return;
+        // Ignore close event from a superseded older socket after rapid reconnect
+        if (this.clientSockets.get(boundPlayerId) !== ws) return;
         this.clientSockets.delete(boundPlayerId);
         const idx = this.hostRoom.players.findIndex((p) => p.id === boundPlayerId);
         if (idx !== -1) {
-          const leftName = this.hostRoom.players[idx].name;
-          this.hostRoom.players.splice(idx, 1);
-          this.appendSystemChat(`${leftName} left the room.`);
+          const left = this.hostRoom.players[idx];
+          if (this.hostRoom.status === 'playing') {
+            // Preserve the player's seat, team & in-match data while the match stays live!
+            this.hostRoom.players[idx] = { ...left, disconnected: true, pingMs: 0 };
+            this.appendSystemChat(`${left.name} disconnected — progress saved until rejoin.`);
+          } else {
+            this.hostRoom.players.splice(idx, 1);
+            this.appendSystemChat(`${left.name} left the room.`);
+          }
           this.broadcastRoomState();
+          this.broadcastBeacon();
         }
       });
     });
@@ -563,6 +605,10 @@ export class LanEngine {
     if (!this.hostRoom) return null;
     this.hostRoom.status = status;
     this.hostRoom.startedAt = status === 'playing' ? Date.now() : null;
+    if (status === 'lobby') {
+      // Clear stale offline seats once the host exits the match back to lobby
+      this.hostRoom.players = this.hostRoom.players.filter((p) => !p.disconnected);
+    }
     this.appendSystemChat(status === 'playing' ? 'Host launched the match stage!' : 'Returned to pre-game lobby.');
     this.broadcastRoomState();
     this.broadcastBeacon();

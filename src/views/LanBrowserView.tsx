@@ -20,6 +20,7 @@ import { GameArtCanvas } from '@/components/GameArtCanvas';
 interface LanBrowserViewProps {
   peers: LanPeerInfo[];
   games: GameDefinition[];
+  selfPlayerId?: string;
   diagnostics: RuntimeDiagnostics | null;
   githubUpdate: UpdateCheckResult | null;
   reducedMotion: boolean;
@@ -46,6 +47,7 @@ const FEATURED_PRIORITY = [
 export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
   peers,
   games,
+  selfPlayerId,
   diagnostics,
   githubUpdate,
   reducedMotion,
@@ -444,7 +446,12 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
               const room = peer.hostedRoom!;
               const game = games.find((g) => g.id === room.gameId);
               const totalOccupants = room.playerCount + room.botCount;
-              const isFull = totalOccupants >= room.maxPlayers && room.botCount === 0;
+              const canRejoinSaved = Boolean(
+                selfPlayerId &&
+                  room.status === 'playing' &&
+                  room.disconnectedPlayerIds?.includes(selfPlayerId)
+              );
+              const isFull = !canRejoinSaved && totalOccupants >= room.maxPlayers && room.botCount === 0;
               const joinKey = `${room.hostIp}:${room.wsPort}`;
 
               return (
@@ -457,8 +464,12 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                       paused={reducedMotion}
                     />
                     <div className="host-card-art-badges">
-                      <span className={`status-tag ${room.status === 'lobby' ? 'installed' : 'slot'}`}>
-                        {room.status === 'lobby' ? '● IN LOBBY' : '▶ IN MATCH'}
+                      <span className={`status-tag ${room.status === 'lobby' || canRejoinSaved ? 'installed' : 'slot'}`}>
+                        {canRejoinSaved
+                          ? '↺ REJOIN SAVED'
+                          : room.status === 'lobby'
+                            ? '● IN LOBBY'
+                            : '▶ IN MATCH'}
                       </span>
                       <span className="status-tag slot tabular">v{room.appVersion}</span>
                     </div>
@@ -532,7 +543,7 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                       )}
                       <button
                         type="button"
-                        className={peer.isSelf ? 'btn btn-ok' : 'btn btn-primary'}
+                        className={peer.isSelf || canRejoinSaved ? 'btn btn-ok' : 'btn btn-primary'}
                         style={{ flex: 1 }}
                         disabled={!peer.isSelf && (isFull || joiningKey === joinKey)}
                         onClick={() =>
@@ -545,9 +556,13 @@ export const LanBrowserView: React.FC<LanBrowserViewProps> = ({
                           ? 'Open Your Lobby'
                           : joiningKey === joinKey
                             ? 'Joining...'
-                            : isFull
-                              ? 'Room Full'
-                              : 'Join Room'}
+                            : canRejoinSaved
+                              ? 'Rejoin Match (Saved)'
+                              : isFull
+                                ? 'Room Full'
+                                : room.status === 'playing'
+                                  ? 'Join Match'
+                                  : 'Join Room'}
                       </button>
                     </div>
                   </div>

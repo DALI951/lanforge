@@ -167,6 +167,30 @@ export class ShadowSignalSimulation {
 
   updateLobbyPlayers(lobbyPlayers: LobbyPlayer[]): void {
     this.lobbyPlayers = lobbyPlayers;
+    const byId = new Map(lobbyPlayers.map((lp) => [lp.id, lp]));
+    let changed = false;
+    for (const p of this.players) {
+      if (p.isBot) continue;
+      const lp = byId.get(p.id);
+      const nowDisconnected = !lp || Boolean(lp.disconnected);
+      if (Boolean(p.disconnected) !== nowDisconnected) {
+        p.disconnected = nowDisconnected;
+        changed = true;
+        if (nowDisconnected) {
+          // Freeze movement & reactor hold while offline; preserve role, tasks, alive/ghost, position
+          this.inputs.delete(p.id);
+          p.vx = 0;
+          p.vy = 0;
+          p.holdingReactorPanelId = null;
+        }
+      }
+      if (lp && !nowDisconnected) {
+        p.name = lp.name.slice(0, 14);
+      }
+    }
+    if (changed && this.phase === 'playing') {
+      this.checkWinConditions();
+    }
   }
 
   resetMatch(): void {
@@ -210,13 +234,14 @@ export class ShadowSignalSimulation {
       return SUIT_PALETTE[usedColors.size % SUIT_PALETTE.length];
     };
 
-    const roster: Array<{ id: string; name: string; color: string; isBot: boolean }> = [];
+    const roster: Array<{ id: string; name: string; color: string; isBot: boolean; disconnected: boolean }> = [];
     for (const h of humans) {
       roster.push({
         id: h.id,
         name: h.name.slice(0, 14),
         color: pickColor(h.avatarColor),
-        isBot: false
+        isBot: false,
+        disconnected: Boolean(h.disconnected)
       });
     }
 
@@ -231,7 +256,8 @@ export class ShadowSignalSimulation {
         id: `bot-${roster.length + 1}`,
         name,
         color: pickColor(),
-        isBot: true
+        isBot: true,
+        disconnected: false
       });
     }
 
@@ -284,6 +310,7 @@ export class ShadowSignalSimulation {
         name: r.name,
         color: r.color,
         isBot: r.isBot,
+        disconnected: r.disconnected,
         role,
         alive: true,
         x: sx,
@@ -456,6 +483,12 @@ export class ShadowSignalSimulation {
   }
 
   private stepHuman(p: PlayerState, dt: number, speedMult: number): void {
+    if (p.disconnected) {
+      p.vx = 0;
+      p.vy = 0;
+      p.holdingReactorPanelId = null;
+      return;
+    }
     const inp = this.inputs.get(p.id);
     if (p.inVentId) {
       p.vx = 0;
@@ -1097,7 +1130,10 @@ export class ShadowSignalSimulation {
       }
     }
 
-    const allVoted = alivePlayers.every((p) => Boolean(m.votes[p.id]));
+    const connectedAlivePlayers = alivePlayers.filter((p) => !p.disconnected);
+    const allVoted =
+      connectedAlivePlayers.length > 0 &&
+      connectedAlivePlayers.every((p) => Boolean(m.votes[p.id]));
     if (allVoted && !m.votingLocked) {
       m.votingLocked = true;
       m.timeLeft = Math.min(m.timeLeft, 2.4);
@@ -1281,7 +1317,7 @@ export class ShadowSignalSimulation {
     let completed = 0;
     let total = 0;
     for (const p of this.players) {
-      if (p.role === 'crewmate') {
+      if (p.role === 'crewmate' && !p.disconnected) {
         total += p.assignedTaskIds.length;
         completed += p.completedTaskIds.length;
       }
@@ -1347,6 +1383,7 @@ export class ShadowSignalSimulation {
         name: p.name,
         color: p.color,
         isBot: p.isBot,
+        disconnected: Boolean(p.disconnected),
         role: p.role,
         alive: p.alive,
         x: Math.round(p.x * 10) / 10,

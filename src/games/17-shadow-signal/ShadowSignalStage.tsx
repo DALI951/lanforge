@@ -222,7 +222,24 @@ export const ShadowSignalStage: React.FC<BuiltInGameProps> = ({
   onLeaveRoom
 }) => {
   const map: StationMapData = useMemo(() => getStationMap(), []);
-  const config = useMemo(() => parseConfigFromRoom(room), [room]);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
+  const impostorsSetting = room.settings?.impostors;
+  const killCooldownSetting = room.settings?.killCooldown;
+  const discussionTimeSetting = room.settings?.discussionTime;
+
+  const config = useMemo<GameConfig>(() => {
+    const settings: Record<string, string | number | boolean> = {};
+    if (impostorsSetting !== undefined) settings.impostors = impostorsSetting;
+    if (killCooldownSetting !== undefined) settings.killCooldown = killCooldownSetting;
+    if (discussionTimeSetting !== undefined) settings.discussionTime = discussionTimeSetting;
+    return parseConfigFromRoom({
+      ...roomRef.current,
+      mode: room.mode,
+      settings
+    });
+  }, [room.mode, impostorsSetting, killCooldownSetting, discussionTimeSetting]);
   const audioRef = useRef<ShadowSignalAudio | null>(null);
   if (!audioRef.current) audioRef.current = new ShadowSignalAudio();
 
@@ -303,6 +320,9 @@ export const ShadowSignalStage: React.FC<BuiltInGameProps> = ({
     [pushToast, room.selfPlayerId]
   );
 
+  const handleEventRef = useRef(handleEvent);
+  handleEventRef.current = handleEvent;
+
   const sendAction = useCallback(
     (action: ClientActionPacket) => {
       if (room.isHost && simRef.current) {
@@ -320,11 +340,11 @@ export const ShadowSignalStage: React.FC<BuiltInGameProps> = ({
     fogCanvasRef.current = document.createElement('canvas');
   }, [map]);
 
-  // Host simulation setup & LAN packet listener
+  // Host simulation setup & LAN packet listener (depends ONLY on stable primitives)
   useEffect(() => {
     if (room.isHost) {
-      const sim = new ShadowSignalSimulation(room.players, config, (ev) => {
-        handleEvent(ev);
+      const sim = new ShadowSignalSimulation(roomRef.current.players, config, (ev) => {
+        handleEventRef.current(ev);
         window.lanforge?.lan?.sendGamePacket(ev).catch(() => {});
       });
       simRef.current = sim;
@@ -347,7 +367,7 @@ export const ShadowSignalStage: React.FC<BuiltInGameProps> = ({
         if (payload.type === 'ss-snapshot') {
           snapshotRef.current = payload;
         } else if (payload.type === 'ss-event') {
-          handleEvent(payload);
+          handleEventRef.current(payload);
         }
       }
     });
@@ -356,12 +376,23 @@ export const ShadowSignalStage: React.FC<BuiltInGameProps> = ({
       unsub?.();
       simRef.current = null;
     };
-  }, [config, handleEvent, room.isHost]);
+  }, [
+    room.roomId,
+    room.mode,
+    room.isHost,
+    room.selfPlayerId,
+    impostorsSetting,
+    killCooldownSetting,
+    discussionTimeSetting,
+    config
+  ]);
 
-  // Keep host lobby roster synced if players join/leave
+  // Keep host lobby roster synced when players disconnect/rejoin without resetting simulation
   useEffect(() => {
-    simRef.current?.updateLobbyPlayers(room.players);
-  }, [room.players]);
+    if (room.isHost) {
+      simRef.current?.updateLobbyPlayers(room.players);
+    }
+  }, [room.isHost, room.players]);
 
   // Compute contextual actions for local player
   const getSelfContext = useCallback(

@@ -167,7 +167,11 @@ export const App: React.FC = () => {
       const room = await window.lanforge.lan.joinRoom(ip, port);
       setActiveRoom(room);
       setTab('lobby');
-      showToast(`Joined "${room.roomName}"`);
+      showToast(
+        room.status === 'playing'
+          ? `Rejoined "${room.roomName}" in progress!`
+          : `Joined "${room.roomName}"`
+      );
     },
     [showToast]
   );
@@ -490,6 +494,7 @@ export const App: React.FC = () => {
             <LanBrowserView
               peers={peers}
               games={games}
+              selfPlayerId={profile?.playerId}
               diagnostics={diagnostics}
               githubUpdate={githubUpdate}
               reducedMotion={reducedMotion}

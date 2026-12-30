@@ -58,7 +58,24 @@ export const NeonAirHockeyStage: React.FC<BuiltInGameProps> = ({
   onLeaveRoom
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const config = useMemo(() => parseSimConfig(room), [room.mode, room.settings]);
+  const roomRef = useRef(room);
+  roomRef.current = room;
+
+  const scoreLimitSetting = room.settings?.scoreLimit;
+  const puckSpeedSetting = room.settings?.puckSpeed;
+  const multiPuckSetting = room.settings?.multiPuck;
+
+  const config = useMemo(() => {
+    const settings: Record<string, string | number | boolean> = {};
+    if (scoreLimitSetting !== undefined) settings.scoreLimit = scoreLimitSetting;
+    if (puckSpeedSetting !== undefined) settings.puckSpeed = puckSpeedSetting;
+    if (multiPuckSetting !== undefined) settings.multiPuck = multiPuckSetting;
+    return parseSimConfig({
+      ...roomRef.current,
+      mode: room.mode,
+      settings
+    });
+  }, [room.mode, scoreLimitSetting, puckSpeedSetting, multiPuckSetting]);
 
   const audioRef = useRef<AirHockeyAudio | null>(null);
   if (!audioRef.current) {
@@ -85,8 +102,6 @@ export const NeonAirHockeyStage: React.FC<BuiltInGameProps> = ({
   });
   const mouseDownRef = useRef<boolean>(false);
   const inputSeqRef = useRef<number>(1);
-  const roomRef = useRef(room);
-  roomRef.current = room;
 
   const [muted, setMuted] = useState(false);
   const [showHelp, setShowHelp] = useState(true);
@@ -143,13 +158,13 @@ export const NeonAirHockeyStage: React.FC<BuiltInGameProps> = ({
     }
   }, []);
 
-  // Initialize host simulation
+  // Initialize host simulation (depends ONLY on stable primitives + memoized config, never room/room.players)
   useEffect(() => {
     lastEventSeqRef.current = 0;
     rendererRef.current?.resetEffects();
 
     if (room.isHost) {
-      const sim = new AirHockeySimulation(room, config);
+      const sim = new AirHockeySimulation(roomRef.current, config);
       simRef.current = sim;
       const initialSnap = sim.getSnapshot();
       prevSnapRef.current = initialSnap;

@@ -92,6 +92,7 @@ export interface SimPlayer {
   color: string;
   badge: string;
   isBot: boolean;
+  disconnected?: boolean;
   x: number;
   y: number;
   z: number;

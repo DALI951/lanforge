@@ -208,6 +208,18 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     wideCameraRef.current = wideCamera;
   }, [wideCamera]);
 
+  // Keep host simulation synced with player disconnect/rejoin state without losing Cup points
+  useEffect(() => {
+    if (room.isHost && simRef.current) {
+      simRef.current.syncLobbyPlayers(room.players);
+      for (const p of room.players) {
+        if (p.disconnected) {
+          remoteInputsRef.current.delete(p.id);
+        }
+      }
+    }
+  }, [room.isHost, room.players]);
+
   useEffect(() => {
     const audio = new DriftAudioEngine();
     const renderer = new DriftRenderer();

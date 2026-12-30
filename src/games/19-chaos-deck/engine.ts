@@ -149,6 +149,9 @@ function parseSettings(room: ActiveRoomState): ChaosSettings {
 
 interface InternalPlayer extends SeatedPlayer {
   botChaosAt: number | null;
+  originalName: string;
+  originallyHuman: boolean;
+  disconnected: boolean;
 }
 
 export class ChaosDeckEngine {
@@ -185,22 +188,36 @@ export class ChaosDeckEngine {
     this.startRound(false);
   }
 
+  private isAiControlled(p: InternalPlayer | undefined): boolean {
+    return Boolean(p && (p.isBot || p.disconnected));
+  }
+
+  private displayName(p: InternalPlayer): string {
+    return p.disconnected ? `${p.originalName} (AFK)` : p.originalName;
+  }
+
   private buildInitialPlayers(room: ActiveRoomState): void {
-    const seated: InternalPlayer[] = room.players.slice(0, 10).map((p) => ({
-      id: p.id,
-      name: p.name,
-      avatarColor: p.avatarColor || '#A78BFA',
-      avatarBadge: p.avatarBadge || p.name.slice(0, 2).toUpperCase(),
-      isBot: p.isBot,
-      isHost: p.isHost,
-      cardCount: 0,
-      calledChaos: false,
-      chaosVulnerable: false,
-      wins: 0,
-      totalPoints: 0,
-      lastRoundPoints: 0,
-      botChaosAt: null
-    }));
+    const seated: InternalPlayer[] = room.players.slice(0, 10).map((p) => {
+      const disconnected = !p.isBot && Boolean(p.disconnected);
+      return {
+        id: p.id,
+        name: disconnected ? `${p.name} (AFK)` : p.name,
+        originalName: p.name,
+        originallyHuman: !p.isBot,
+        disconnected,
+        avatarColor: p.avatarColor || '#A78BFA',
+        avatarBadge: p.avatarBadge || p.name.slice(0, 2).toUpperCase(),
+        isBot: p.isBot,
+        isHost: p.isHost,
+        cardCount: 0,
+        calledChaos: false,
+        chaosVulnerable: false,
+        wins: 0,
+        totalPoints: 0,
+        lastRoundPoints: 0,
+        botChaosAt: null
+      };
+    });
 
     // Auto-fill to 4 players with snappy AI bots if fewer than 4
     let botIdx = 0;
@@ -210,6 +227,9 @@ export class ChaosDeckEngine {
       seated.push({
         id: `cd-bot-${botIdx}`,
         name: prof.name,
+        originalName: prof.name,
+        originallyHuman: false,
+        disconnected: false,
         avatarColor: prof.color,
         avatarBadge: prof.badge,
         isBot: true,
@@ -229,13 +249,25 @@ export class ChaosDeckEngine {
 
   public syncRoom(room: ActiveRoomState): void {
     this.settings = parseSettings(room);
-    // Keep existing seated players' names/avatars updated, and if a human disconnects mid-game convert them to a bot so table never stalls
-    const liveIds = new Set(room.players.map((p) => p.id));
+    // Temporarily let AI cover disconnected humans without permanently hijacking their seat;
+    // restore full human control & original name the instant they rejoin!
+    const byId = new Map(room.players.map((rp) => [rp.id, rp]));
     let changed = false;
     for (const p of this.players) {
-      if (!p.id.startsWith('cd-bot-') && !liveIds.has(p.id) && !p.isBot) {
-        p.isBot = true;
-        p.name = `${p.name} (AI)`;
+      if (!p.originallyHuman) continue;
+      const rp = byId.get(p.id);
+      const nowDisconnected = !rp || Boolean(rp.disconnected);
+      if (rp && rp.name && rp.name !== p.originalName) {
+        p.originalName = rp.name;
+        p.name = this.displayName(p);
+        changed = true;
+      }
+      if (p.disconnected !== nowDisconnected) {
+        p.disconnected = nowDisconnected;
+        p.name = this.displayName(p);
+        if (!nowDisconnected) {
+          p.botChaosAt = null;
+        }
         changed = true;
       }
     }
@@ -355,7 +387,7 @@ export class ChaosDeckEngine {
     }
     const actorId = this.pendingChoice ? this.pendingChoice.playerId : this.getCurrentPlayer()?.id;
     const actor = this.players.find((p) => p.id === actorId);
-    if (actor?.isBot) {
+    if (this.isAiControlled(actor)) {
       // Natural 0.7s - 1.1s bot thinking cadence
       const delay = this.pendingChoice ? 550 + Math.random() * 250 : 700 + Math.random() * 400;
       this.botActionAtMs = Date.now() + delay;
@@ -395,7 +427,7 @@ export class ChaosDeckEngine {
 
     const publicPlayers: SeatedPlayer[] = this.players.map((p) => ({
       id: p.id,
-      name: p.name,
+      name: this.displayName(p),
       avatarColor: p.avatarColor,
       avatarBadge: p.avatarBadge,
       isBot: p.isBot,
@@ -447,10 +479,13 @@ export class ChaosDeckEngine {
   }
 
   public handlePacket(senderId: string, pkt: ChaosPacket): void {
+    // Always reply to c:sync-req in ANY phase (including 'finished' podium) so rejoining clients sync immediately
+    if (pkt.t === 'c:sync-req') {
+      this.broadcastState();
+      return;
+    }
+
     switch (pkt.t) {
-      case 'c:sync-req':
-        this.broadcastState();
-        break;
       case 'c:play':
         this.playCard(senderId, pkt.cardId);
         break;
@@ -488,9 +523,9 @@ export class ChaosDeckEngine {
     if (this.phase !== 'playing') return;
     const now = Date.now();
 
-    // 1. Check bot CHAOS callouts
+    // 1. Check bot / AFK-auto CHAOS callouts
     for (const p of this.players) {
-      if (p.isBot && p.chaosVulnerable && p.botChaosAt && now >= p.botChaosAt) {
+      if (this.isAiControlled(p) && p.chaosVulnerable && p.botChaosAt && now >= p.botChaosAt) {
         p.botChaosAt = null;
         this.callChaos(p.id);
         return;
@@ -499,7 +534,7 @@ export class ChaosDeckEngine {
 
     // 2. Bots occasionally catch vulnerable humans after a fair delay
     if (now >= this.botCatchCooldownMs) {
-      const vulnerableHuman = this.players.find((p) => !p.isBot && p.chaosVulnerable);
+      const vulnerableHuman = this.players.find((p) => !this.isAiControlled(p) && p.chaosVulnerable);
       if (vulnerableHuman) {
         const catcher = this.players.find((p) => p.isBot && p.id !== vulnerableHuman.id);
         if (catcher) {
@@ -592,7 +627,7 @@ export class ChaosDeckEngine {
     if (hand.length === 1) {
       if (!current.calledChaos) {
         current.chaosVulnerable = true;
-        if (current.isBot) {
+        if (this.isAiControlled(current)) {
           // 80% chance bot calls CHAOS within 0.6s-1.4s; 20% forgets so players can CATCH!
           current.botChaosAt = Math.random() < 0.8 ? Date.now() + 650 + Math.random() * 750 : null;
         } else {
@@ -819,7 +854,7 @@ export class ChaosDeckEngine {
       !!drawnCard &&
       isCardPlayable(drawnCard, top, this.activeColor, 0, null, this.settings, null);
 
-    if (canPlayDrawn && !current.isBot) {
+    if (canPlayDrawn && !this.isAiControlled(current)) {
       // Let human immediately play the drawn card or pass!
       this.drawnPlayableCardId = drawnCard.id;
       this.turnDeadlineMs = Date.now() + Math.min(10, this.settings.turnTimerSec) * 1000;
@@ -828,8 +863,8 @@ export class ChaosDeckEngine {
       return;
     }
 
-    if (canPlayDrawn && current.isBot) {
-      // Bot plays the drawn card right away!
+    if (canPlayDrawn && this.isAiControlled(current)) {
+      // Bot or AFK-auto plays the drawn card right away!
       this.playCard(playerId, drawnCard.id);
       return;
     }
@@ -904,7 +939,7 @@ export class ChaosDeckEngine {
       }
       return {
         playerId: p.id,
-        name: p.name,
+        name: this.displayName(p),
         avatarColor: p.avatarColor,
         avatarBadge: p.avatarBadge,
         isBot: p.isBot,
@@ -978,6 +1013,8 @@ export class ChaosDeckEngine {
 
     if (this.pendingChoice) {
       const pc = this.pendingChoice;
+      const actor = this.players.find((p) => p.id === pc.playerId);
+      if (!this.isAiControlled(actor)) return;
       if (pc.type === 'choose-color') {
         this.resolveColorChoice(pc.playerId, this.pickBestSuitFor(pc.playerId));
       } else {
@@ -987,7 +1024,7 @@ export class ChaosDeckEngine {
     }
 
     const bot = this.getCurrentPlayer();
-    if (!bot || !bot.isBot) return;
+    if (!bot || !this.isAiControlled(bot)) return;
 
     const hand = this.hands[bot.id] ?? [];
     const top = this.fullDiscardPile[this.fullDiscardPile.length - 1];
