@@ -1,0 +1,83 @@
+name: Build and Release LANForge
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Release tag (e.g. v1.0.0). Leave empty to derive from package.json.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build renderer and Electron main
+        run: npm run build
+
+      - name: Build Hot-Delta Patch and Delta Manifest
+        run: npm run build:hot-patch
+
+      - name: Verify Zero-UAC Hot-Delta and Multi-Host LAN Engine
+        run: |
+          npm run test:hot-updater
+          npm run test:lan
+
+      - name: Build Windows NSIS Setup Installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Resolve release tag and verify all 3 release assets
+        id: meta
+        shell: pwsh
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $ver = $pkg.version
+          $tag = "${{ github.event.inputs.release_tag }}"
+          if ([string]::IsNullOrWhiteSpace($tag)) {
+            if ("${{ github.ref_type }}" -eq "tag") {
+              $tag = "${{ github.ref_name }}"
+            } else {
+              $tag = "v$ver"
+            }
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+          $setup = "release/LANForge-Setup-$ver.exe"
+          $manifest = "release/delta-manifest.json"
+          $patch = "release/lanforge-hot-patch.zip"
+          foreach ($f in @($setup, $manifest, $patch)) {
+            if (!(Test-Path $f)) { throw "Missing required release artifact: $f" }
+          }
+          Get-Item $setup, $manifest, $patch | Select-Object Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: LANForge ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            release/LANForge-Setup-${{ steps.meta.outputs.version }}.exe
+            release/delta-manifest.json
+            release/lanforge-hot-patch.zip

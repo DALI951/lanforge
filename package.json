@@ -1,0 +1,85 @@
+{
+  "name": "lanforge",
+  "productName": "LANForge",
+  "version": "1.0.0",
+  "description": "Multi-Game Same-Wi-Fi LAN Party Hub with Zero-UAC Hot-Delta & Peer-to-Peer LAN Updates",
+  "author": "DALI951",
+  "license": "MIT",
+  "main": "dist-electron/electron/boot.js",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/DALI951/lanforge.git"
+  },
+  "scripts": {
+    "dev:vite": "vite",
+    "dev": "concurrently -k \"npm run dev:vite\" \"npm run build:electron && wait-on http://localhost:5173 && electron .\"",
+    "build:renderer": "vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build": "npm run build:renderer && npm run build:electron",
+    "build:hot-patch": "node scripts/build-hot-patch.mjs",
+    "test:hot-updater": "node scripts/test-hot-updater.mjs",
+    "test:lan": "node scripts/test-lan-multi-host.mjs",
+    "icon:build": "node scripts/build-icons.mjs",
+    "dist:win": "npm run build && electron-builder --win nsis --publish never && npm run build:hot-patch"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/adm-zip": "^0.5.7",
+    "@types/node": "^22.13.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/ws": "^8.5.14",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "electron": "^35.0.0",
+    "electron-builder": "^25.1.8",
+    "lucide-react": "^0.475.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.7.3",
+    "vite": "^6.1.0",
+    "wait-on": "^8.0.2"
+  },
+  "build": {
+    "appId": "com.dali951.lanforge",
+    "productName": "LANForge",
+    "copyright": "Copyright © 2026 LANForge",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "asar": true,
+    "asarUnpack": [
+      "node_modules/**"
+    ],
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "LANForge-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "LANForge"
+    }
+  }
+}
