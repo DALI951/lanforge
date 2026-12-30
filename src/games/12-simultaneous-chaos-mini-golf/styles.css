@@ -44,9 +44,9 @@
 .mg-hud-cluster {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   pointer-events: auto;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .mg-pill {
@@ -126,14 +126,15 @@
   background: rgba(7, 23, 23, 0.86);
   color: #e2e8f0;
   border-radius: 10px;
-  min-height: 36px;
-  padding: 0 11px;
+  min-height: 34px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   font-family: var(--font-body, system-ui, sans-serif);
-  font-size: 0.76rem;
+  font-size: 0.74rem;
   font-weight: 700;
+  white-space: nowrap;
   cursor: pointer;
   transition: transform 110ms ease-out, background-color 140ms, border-color 140ms;
 }

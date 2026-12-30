@@ -16,13 +16,18 @@ import {
 
 export const GRAVITY_Z = 620;
 const JUMP_HOP_VZ = 230;
-const BASE_DRAG = 1.48; // exponential-ish friction factor on standard turf
-const FAST_DRAG = 0.62;
-const SAND_DRAG = 4.9;
+const BASE_DRAG = 1.38; // exponential-ish friction factor on standard turf
+const FAST_DRAG = 0.58;
+const SAND_DRAG = 4.6;
 const ICE_DRAG = 0.28;
-const GLUE_DRAG = 6.2;
-const REST_SPEED_THRESHOLD = 11.5;
-const REST_TIME_NEEDED = 0.22;
+const GLUE_DRAG = 5.8;
+const BASE_LINEAR_DECEL = 42;
+const FAST_LINEAR_DECEL = 24;
+const SAND_LINEAR_DECEL = 150;
+const ICE_LINEAR_DECEL = 18;
+const GLUE_LINEAR_DECEL = 165;
+const REST_SPEED_THRESHOLD = 14.0;
+const REST_TIME_NEEDED = 0.14;
 const SINK_MAX_SPEED = 430;
 const LOW_WALL_CLEAR_Z = 9;
 const HIGH_WALL_CLEAR_Z = 24;
@@ -300,14 +305,19 @@ export function stepPhysics(params: PhysicsStepParams): void {
 
       // Apply ground surface effects only when grounded
       let drag = BASE_DRAG;
+      let linearDecel = BASE_LINEAR_DECEL;
       if (b.z <= 1.5) {
-        if (b.glueTimer > 0) drag = GLUE_DRAG;
+        if (b.glueTimer > 0) {
+          drag = GLUE_DRAG;
+          linearDecel = GLUE_LINEAR_DECEL;
+        }
 
         // Check active player glue patches
         for (const gp of glues) {
           if (gp.ownerId === b.id) continue;
           if (Math.hypot(b.x - gp.x, b.y - gp.y) <= gp.r) {
             drag = Math.max(drag, GLUE_DRAG);
+            linearDecel = Math.max(linearDecel, GLUE_LINEAR_DECEL);
             b.glueTimer = Math.max(b.glueTimer, 0.35);
           }
         }
@@ -316,32 +326,39 @@ export function stepPhysics(params: PhysicsStepParams): void {
           if (!pointInRoundedRect(b.x, b.y, surf.x, surf.y, surf.w, surf.h, 0)) continue;
           if (surf.type === 'fast') {
             drag = Math.min(drag, FAST_DRAG);
+            linearDecel = Math.min(linearDecel, FAST_LINEAR_DECEL);
           } else if (surf.type === 'sand') {
             drag = Math.max(drag, SAND_DRAG);
+            linearDecel = Math.max(linearDecel, SAND_LINEAR_DECEL);
           } else if (surf.type === 'ice') {
             drag = Math.min(drag, ICE_DRAG);
+            linearDecel = Math.min(linearDecel, ICE_LINEAR_DECEL);
           } else if (surf.type === 'conveyor') {
             const ang = surf.angle ?? 0;
             const force = surf.force ?? 340;
             b.vx += Math.cos(ang) * force * subDt;
             b.vy += Math.sin(ang) * force * subDt;
             drag = Math.min(drag, 1.05);
-            b.atRest = false;
-            b.restElapsed = 0;
+            linearDecel = 14;
+            if (!b.atRest || Math.hypot(b.vx, b.vy) > 22) {
+              b.atRest = false;
+              b.restElapsed = 0;
+            }
           }
         }
       } else {
         drag = 0.22; // Minimal air drag during hops!
+        linearDecel = 4;
       }
 
-      // Crosswind zones affect both grounded and airborne balls
-      for (const wz of hole.winds) {
-        if (pointInRoundedRect(b.x, b.y, wz.x, wz.y, wz.w, wz.h, 0)) {
-          const mult = b.z > 2 ? 1.25 : 1.0;
-          b.vx += wz.fx * mult * subDt;
-          b.vy += wz.fy * mult * subDt;
-          if (Math.hypot(wz.fx, wz.fy) > 20 && !b.atRest) {
-            b.restElapsed = 0;
+      // Crosswind zones deflect rolling or airborne balls (never soft-lock a stopped ball against a wall!)
+      const preWindSpd = Math.hypot(b.vx, b.vy);
+      if (preWindSpd > 18 || b.z > 1) {
+        for (const wz of hole.winds) {
+          if (pointInRoundedRect(b.x, b.y, wz.x, wz.y, wz.w, wz.h, 0)) {
+            const mult = b.z > 2 ? 1.25 : 1.0;
+            b.vx += wz.fx * mult * subDt;
+            b.vy += wz.fy * mult * subDt;
           }
         }
       }
@@ -358,16 +375,23 @@ export function stepPhysics(params: PhysicsStepParams): void {
         }
       }
 
-      // Integrate velocity
+      // Integrate velocity (exponential + linear Coulomb rolling resistance for crisp stops)
       const damp = Math.exp(-drag * subDt);
       b.vx *= damp;
       b.vy *= damp;
+      let spd = Math.hypot(b.vx, b.vy);
+      if (spd > 0.01 && linearDecel > 0) {
+        const nextSpd = Math.max(0, spd - linearDecel * subDt);
+        const ratio = nextSpd / spd;
+        b.vx *= ratio;
+        b.vy *= ratio;
+        spd = nextSpd;
+      }
 
       // Clamp maximum chaotic speed to keep gameplay crisp & readable
-      const spd = Math.hypot(b.vx, b.vy);
-      if (spd > 980) {
-        b.vx = (b.vx / spd) * 980;
-        b.vy = (b.vy / spd) * 980;
+      if (spd > 960) {
+        b.vx = (b.vx / spd) * 960;
+        b.vy = (b.vy / spd) * 960;
       }
 
       b.x += b.vx * subDt;
@@ -593,10 +617,10 @@ export function stepPhysics(params: PhysicsStepParams): void {
     if (collisionsEnabled) {
       for (let i = 0; i < balls.length; i++) {
         const a = balls[i];
-        if (a.finished) continue;
+        if (a.finished || a.strokes === 0) continue; // Tee-box spawn protection!
         for (let j = i + 1; j < balls.length; j++) {
           const b = balls[j];
-          if (b.finished) continue;
+          if (b.finished || b.strokes === 0) continue;
           // Ignore vertical pass-overs when one ball hopped cleanly overhead!
           if (Math.abs(a.z - b.z) > 16) continue;
           const dx = b.x - a.x;
@@ -608,7 +632,8 @@ export function stepPhysics(params: PhysicsStepParams): void {
           const d = Math.sqrt(dSq);
           const nx = dx / d;
           const ny = dy / d;
-          const overlap = (minD - d) * 0.5;
+          // Add epsilon separation so touching balls never stay locked at 399.99999 < 400!
+          const overlap = (minD - d) * 0.5 + 0.18;
           a.x -= nx * overlap;
           a.y -= ny * overlap;
           b.x += nx * overlap;
@@ -617,7 +642,7 @@ export function stepPhysics(params: PhysicsStepParams): void {
           const rvx = b.vx - a.vx;
           const rvy = b.vy - a.vy;
           const relNormal = rvx * nx + rvy * ny;
-          if (relNormal > 0) continue;
+          if (relNormal >= -0.01) continue;
 
           const e = 0.94; // Punchy arcade elasticity
           const jImp = (-(1 + e) * relNormal) * 0.5;
@@ -626,12 +651,14 @@ export function stepPhysics(params: PhysicsStepParams): void {
           b.vx += jImp * nx;
           b.vy += jImp * ny;
 
-          a.atRest = false;
-          b.atRest = false;
-          a.restElapsed = 0;
-          b.restElapsed = 0;
-
           const impact = Math.abs(relNormal);
+          if (impact > 8) {
+            a.atRest = false;
+            b.atRest = false;
+            a.restElapsed = 0;
+            b.restElapsed = 0;
+          }
+
           if (impact > 45) {
             if (Math.hypot(a.vx, a.vy) >= Math.hypot(b.vx, b.vy)) {
               a.collisionsDealt += 1;
@@ -658,9 +685,10 @@ export function stepPhysics(params: PhysicsStepParams): void {
     const onActiveConveyor = hole.surfaces.some(
       (s) => s.type === 'conveyor' && b.z <= 1.5 && pointInRoundedRect(b.x, b.y, s.x, s.y, s.w, s.h, 0)
     );
-    if (spd < REST_SPEED_THRESHOLD && b.z <= 0.6 && !onActiveConveyor) {
+    const settleThreshold = onActiveConveyor ? 0.65 : REST_TIME_NEEDED;
+    if (spd < REST_SPEED_THRESHOLD && b.z <= 0.6) {
       b.restElapsed += dt;
-      if (b.restElapsed >= REST_TIME_NEEDED) {
+      if (b.restElapsed >= settleThreshold) {
         b.vx = 0;
         b.vy = 0;
         b.z = 0;

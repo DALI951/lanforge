@@ -203,6 +203,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
   });
   const roomRef = useRef(room);
   roomRef.current = room;
+  const hudSnapRef = useRef<HostSnapshotPacket | null>(null);
   const ghostCacheRef = useRef<{ holeId: string; samples: GhostSample[] | null }>({ holeId: '', samples: null });
 
   const settings = useMemo(() => deriveSettings(room.mode, room.settings), [room.mode, room.settings]);
@@ -227,6 +228,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     const sim = new MiniGolfHostSim(mapRoomPlayers(room), settings, room.selfPlayerId);
     hostSimRef.current = sim;
     const initSnap = sim.buildSnapshot();
+    hudSnapRef.current = initSnap;
     setHudSnap(initSnap);
     setUiBalls(sim.balls.map((b) => ({ ...b })));
     window.lanforge?.lan.sendGamePacket(initSnap);
@@ -234,9 +236,9 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
     return () => {
       hostSimRef.current = null;
     };
-    // Re-init only when host status or game mode/course changes
+    // Re-init only when host status, room launch, or primitive game settings change
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.isHost, room.roomId, settings.course, settings.mode, settings.collisions, settings.powerups]);
+  }, [room.isHost, room.roomId, room.startedAt, settings.course, settings.mode, settings.collisions, settings.powerups]);
 
   // Keep host simulation synced with joining/leaving lobby players
   useEffect(() => {
@@ -281,6 +283,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             ingestSimEvents(visualsRef.current, freshEvents, hole);
             playSoundForEvents(audioRef.current, freshEvents);
           }
+          hudSnapRef.current = msg;
           setHudSnap(msg);
         }
       }
@@ -396,8 +399,12 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
       }
       if (e.button !== 0) return;
 
-      const phase = roomRef.current.isHost ? hostSimRef.current?.phase : hudSnap?.phase;
-      if (phase !== 'playing') return;
+      const phase = roomRef.current.isHost ? hostSimRef.current?.phase : hudSnapRef.current?.phase;
+      if (phase === 'intro' && roomRef.current.isHost && hostSimRef.current) {
+        hostSimRef.current.skipIntro();
+      } else if (phase !== 'playing' && phase !== 'intro') {
+        return;
+      }
 
       const balls = roomRef.current.isHost
         ? hostSimRef.current?.balls ?? []
@@ -420,7 +427,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
         power: 0
       };
     },
-    [toWorldPoint, hudSnap?.phase]
+    [toWorldPoint]
   );
 
   const handlePointerMove = useCallback(
@@ -527,6 +534,7 @@ export const StageComponent: React.FC<BuiltInGameProps> = ({
             playSoundForEvents(audioRef.current, lastSnap.events);
           }
           window.lanforge?.lan.sendGamePacket(lastSnap);
+          hudSnapRef.current = lastSnap;
           setHudSnap(lastSnap);
         }
         hole = sim.currentHole;

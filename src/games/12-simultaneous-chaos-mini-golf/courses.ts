@@ -570,7 +570,7 @@ const NEON_DUNES: HoleDefinition[] = [
       { x: 710, y: 150, w: 140, h: 95, type: 'water', radius: 16 }
     ],
     bumpers: [
-      { x: 260, y: 505, r: 20, boost: 460 },
+      { x: 332, y: 535, r: 20, boost: 460 },
       { x: 780, y: 315, r: 22, boost: 490 },
       { x: 1045, y: 260, r: 22, boost: 470 }
     ],
@@ -829,18 +829,22 @@ const SKYLINE_ROOFTOP: HoleDefinition[] = [
       { x: 850, y: 125, w: 330, h: 220, radius: 22 }
     ],
     walls: [
-      ...rectWalls(105, 390, 330, 205),
-      ...rectWalls(850, 125, 330, 220)
+      ...rectWalls(105, 390, 330, 205, ['r']),
+      // Catching rails on middle island (open on bottom-left entry & top-right launch)
+      seg(505, 245, 770, 245),
+      seg(770, 245, 770, 465),
+      seg(505, 465, 770, 465),
+      ...rectWalls(850, 125, 330, 220, ['l', 'b'])
     ],
-    surfaces: [{ x: 530, y: 270, w: 215, h: 170, type: 'fast', radius: 18 }],
+    surfaces: [{ x: 530, y: 270, w: 120, h: 100, type: 'sand', radius: 18 }],
     winds: [],
-    hazards: [{ x: 585, y: 315, w: 105, h: 80, type: 'chasm', radius: 12 }],
+    hazards: [{ x: 660, y: 385, w: 85, h: 55, type: 'chasm', radius: 12 }],
     bumpers: [{ x: 960, y: 280, r: 20, boost: 440, color: '#22D3EE' }],
     windmills: [],
     movingWalls: [],
     portals: [],
     jumpPads: [
-      { x: 375, y: 455, r: 26, vz: 300, boostX: 225, boostY: -165 },
+      { x: 375, y: 455, r: 26, vz: 300, boostX: 200, boostY: -135 },
       { x: 705, y: 315, r: 26, vz: 300, boostX: 235, boostY: -155 }
     ],
     powerUpSpawns: [
@@ -1075,8 +1079,13 @@ const SKYLINE_ROOFTOP: HoleDefinition[] = [
       { x: 895, y: 225, w: 290, h: 270, radius: 22 }
     ],
     walls: [
-      ...rectWalls(95, 245, 200, 230),
-      ...rectWalls(895, 225, 290, 270)
+      ...rectWalls(95, 245, 200, 230, ['r']),
+      // Catching back rails on floating islands 2 and 3
+      seg(360, 140, 560, 140),
+      seg(560, 140, 560, 350),
+      seg(625, 580, 825, 580),
+      seg(825, 360, 825, 580),
+      ...rectWalls(895, 225, 290, 270, ['l'])
     ],
     surfaces: [
       { x: 935, y: 265, w: 110, h: 190, type: 'ice', radius: 18 }
@@ -1091,9 +1100,9 @@ const SKYLINE_ROOFTOP: HoleDefinition[] = [
     movingWalls: [],
     portals: [],
     jumpPads: [
-      { x: 245, y: 315, r: 25, vz: 300, boostX: 215, boostY: -105 },
-      { x: 505, y: 275, r: 25, vz: 310, boostX: 215, boostY: 195 },
-      { x: 775, y: 430, r: 25, vz: 300, boostX: 205, boostY: -95 }
+      { x: 245, y: 315, r: 25, vz: 310, boostX: 195, boostY: -105 },
+      { x: 505, y: 275, r: 25, vz: 315, boostX: 195, boostY: 165 },
+      { x: 775, y: 430, r: 25, vz: 310, boostX: 205, boostY: -95 }
     ],
     powerUpSpawns: [
       { id: 'p1', x: 460, y: 195 },
@@ -1608,7 +1617,7 @@ const VOLCANO_FOUNDRY: HoleDefinition[] = [
         colorB: '#F43F5E'
       }
     ],
-    jumpPads: [{ x: 265, y: 505, r: 24, vz: 280, boostX: 250, boostY: -100 }],
+    jumpPads: [{ x: 265, y: 505, r: 24, vz: 280, boostX: 285, boostY: -12 }],
     powerUpSpawns: [
       { id: 'pu1', x: 460, y: 215 },
       { id: 'pu2', x: 460, y: 505 },

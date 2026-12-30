@@ -935,6 +935,28 @@ export class GolfRenderer {
     // 18. Smart anti-overlapping floating name pills
     this.drawNamePills(ctx, sortedBalls, playerMap, selfPlayerId);
 
+    // Gentle first-stroke drag prompt right near player's ball
+    if (selfBall && !selfBall.finished && selfBall.atRest && selfBall.strokes === 0 && !aim.active) {
+      const bob = Math.sin(t * 4) * 3;
+      const hx = selfBall.x;
+      const hy = selfBall.y + 34 + bob;
+      ctx.save();
+      ctx.font = '800 10px "JetBrains Mono", monospace';
+      const txt = 'DRAG BACK TO PUTT';
+      const tw = ctx.measureText(txt).width + 18;
+      ctx.fillStyle = 'rgba(7, 23, 23, 0.9)';
+      ctx.strokeStyle = 'rgba(45, 212, 191, 0.72)';
+      ctx.lineWidth = 1.5;
+      roundRectPath(ctx, hx - tw * 0.5, hy - 11, tw, 22, 11);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#99F6E4';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(txt, hx, hy + 0.5);
+      ctx.restore();
+    }
+
     // 19. Particles & Floating Combat/Golf Popups
     for (const pt of vs.particles) {
       const alpha = Math.max(0, pt.life / pt.maxLife);
@@ -983,9 +1005,9 @@ export class GolfRenderer {
       ctx.save();
       ctx.globalAlpha = fade;
       const bw = 420;
-      const bh = 86;
+      const bh = 78;
       const bx = (WORLD_W - bw) * 0.5;
-      const by = 132;
+      const by = 64;
       ctx.fillStyle = 'rgba(7, 17, 22, 0.9)';
       ctx.strokeStyle = vs.banner.color;
       ctx.lineWidth = 2.5;
@@ -1304,11 +1326,13 @@ export class GolfRenderer {
       let px = b.x;
       let py = b.y - b.z * 0.58 - 22;
 
-      // Simple vertical anti-overlap stacking for crowded tee clusters
-      for (const prev of placed) {
-        if (Math.abs(prev.x - px) < 62 && Math.abs(prev.y - py) < 15) {
-          py = prev.y - 16;
-        }
+      // Vertical anti-overlap stacking for crowded tee clusters
+      let tries = 0;
+      while (tries < 10) {
+        const hit = placed.find((prev) => Math.abs(prev.x - px) < 74 && Math.abs(prev.y - py) < 18);
+        if (!hit) break;
+        py = hit.y - 19;
+        tries++;
       }
       placed.push({ x: px, y: py });
 

@@ -59,14 +59,12 @@ export function deriveSettings(
 }
 
 export function createInitialBall(meta: PlayerMeta, hole: HoleDefinition, idx: number, total: number): BallState {
-  // Subtle fan offset on tee so 1–10 balls don't stack identically on frame 0
-  const spread = total <= 1 ? 0 : Math.min(26, 5 + total * 2);
-  const col = idx % 3;
-  const row = Math.floor(idx / 3);
-  const offX = total <= 1 ? 0 : (col - 1) * 10 - row * 12;
-  const offY = total <= 1 ? 0 : (row - 1) * (spread * 0.65) + (idx % 2 === 0 ? -4 : 4);
-  const sx = hole.tee.x + (total <= 1 ? 0 : Math.max(-24, Math.min(18, offX)));
-  const sy = hole.tee.y + (total <= 1 ? 0 : Math.max(-34, Math.min(34, offY)));
+  // Clean visual scatter inside tee pad (tee-zone collisions are disabled while strokes === 0!)
+  const ring = idx === 0 ? 0 : idx <= 6 ? 1 : 2;
+  const ang = ring === 1 ? ((idx - 1) / Math.min(6, Math.max(1, total - 1))) * Math.PI * 2 : ((idx - 7) / 4) * Math.PI * 2 + 0.4;
+  const rad = total <= 1 || idx === 0 ? 0 : ring === 1 ? 15 : 24;
+  const sx = hole.tee.x + Math.cos(ang) * rad;
+  const sy = hole.tee.y + Math.sin(ang) * rad;
 
   return {
     id: meta.id,
@@ -295,11 +293,22 @@ export class MiniGolfHostSim {
     this.pendingEvents.push({ ...ev, id: this.eventSeq++ });
   };
 
+  skipIntro(): void {
+    if (this.phase === 'intro') {
+      this.phase = 'playing';
+      this.phaseTimer = 0;
+    }
+  }
+
   handlePuttInput(playerId: string, dx: number, dy: number, power: number, seq?: number): boolean {
+    if (this.phase === 'intro') {
+      this.phase = 'playing';
+      this.phaseTimer = 0;
+    }
     if (this.phase !== 'playing') return false;
     if (typeof seq === 'number') {
       const prev = this.seenClientSeqs.get(`${playerId}:putt`) ?? -1;
-      if (seq <= prev) return false;
+      if (seq > 1 && seq <= prev) return false;
       this.seenClientSeqs.set(`${playerId}:putt`, seq);
     }
     const ball = this.balls.find((b) => b.id === playerId);
