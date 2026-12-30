@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { ActiveRoomState, GameDefinition } from '@shared/types';
 import { GameArtCanvas } from '@/components/GameArtCanvas';
+import { getBuiltInGameModule } from '@/games/registry';
 
 interface ActiveLobbyViewProps {
   room: ActiveRoomState;
@@ -125,9 +126,23 @@ export const ActiveLobbyView: React.FC<ActiveLobbyViewProps> = ({
   };
 
   /* ----------------------------------------------------------
-     IN-MATCH STAGE VIEW (External Cartridge OR Pre-Build Slot)
+     IN-MATCH STAGE VIEW (Built-In Module, External Cartridge, OR Slot)
      ---------------------------------------------------------- */
   if (room.status === 'playing') {
+    const builtInMod = getBuiltInGameModule(game.id);
+    const BuiltInStage = builtInMod?.Stage;
+
+    if (BuiltInStage) {
+      return (
+        <BuiltInStage
+          room={room}
+          game={game}
+          onExitToLobby={() => onHostSetStatus('lobby')}
+          onLeaveRoom={onLeaveRoom}
+        />
+      );
+    }
+
     return (
       <div className="stage-inner">
         <div className="section-header">

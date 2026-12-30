@@ -29,6 +29,22 @@ import { BlueprintsView } from '@/views/BlueprintsView';
 import { GameVaultView } from '@/views/GameVaultView';
 import { LanBrowserView } from '@/views/LanBrowserView';
 import { UpdatesNetworkView } from '@/views/UpdatesNetworkView';
+import { getBuiltInGameModule } from '@/games/registry';
+
+function enrichGamesWithBuiltIns(list: GameDefinition[]): GameDefinition[] {
+  return list.map((g) => {
+    const mod = getBuiltInGameModule(g.id);
+    if (mod && g.moduleStatus === 'slot') {
+      return {
+        ...g,
+        moduleStatus: 'builtin',
+        version: mod.version,
+        edition: 'PLAYABLE BUILT-IN'
+      };
+    }
+    return g;
+  });
+}
 
 type TabId = 'play' | 'vault' | 'lobby' | 'blueprints' | 'updates';
 
@@ -74,7 +90,7 @@ export const App: React.FC = () => {
       api.updates.getDiagnostics()
     ]).then(([prof, gameList, peerList, room, diag]) => {
       setProfile(prof);
-      setGames(gameList);
+      setGames(enrichGamesWithBuiltIns(gameList));
       setPeers(peerList);
       setActiveRoom(room);
       setDiagnostics(diag);
@@ -191,7 +207,7 @@ export const App: React.FC = () => {
   const handleImportGamePack = useCallback(async () => {
     const res = await window.lanforge.games.importPack();
     if (res.ok && res.games && res.game) {
-      setGames(res.games);
+      setGames(enrichGamesWithBuiltIns(res.games));
       showToast(`Installed game cartridge "${res.game.title}"!`);
     } else if (res.error) {
       showToast(`Import failed: ${res.error}`);
@@ -201,7 +217,7 @@ export const App: React.FC = () => {
   const handleInstallStarter = useCallback(async () => {
     const res = await window.lanforge.games.installStarterTemplate();
     if (res.ok && res.games && res.game) {
-      setGames(res.games);
+      setGames(enrichGamesWithBuiltIns(res.games));
       showToast(`Added "${res.game.title}" to Game Vault!`);
     } else if (res.error) {
       showToast(`Failed: ${res.error}`);
@@ -211,7 +227,7 @@ export const App: React.FC = () => {
   const handleRemoveExternal = useCallback(
     async (gameId: string) => {
       const updated = await window.lanforge.games.removeExternal(gameId);
-      setGames(updated);
+      setGames(enrichGamesWithBuiltIns(updated));
       showToast('Removed external game cartridge.');
     },
     [showToast]
