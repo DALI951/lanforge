@@ -289,8 +289,8 @@ export const ARENAS: ArenaDef[] = [
     platformCap: '#BAE6FD',
     accent: '#67E8F9',
     ambient: 'snow',
-    friction: 0.16,
-    tagline: 'Razor-slick glaciers where knockback slides forever',
+    friction: 0.38,
+    tagline: 'Slick glaciers with snappy turn-braking & cracking ice shelves',
     platforms: [
       p(1, 140, 555, 300, 24, 'ice', 0),
       p(2, 470, 565, 340, 22, 'ice', 70),

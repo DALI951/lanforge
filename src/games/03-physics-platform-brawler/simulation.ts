@@ -1902,25 +1902,52 @@ function updateFighterPhysics(
       applyJetpackThrust(world, f);
     }
 
-    // Horizontal acceleration
+    // Horizontal movement — snappy platform-fighter traction & turnaround braking
     const moveDir = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const maxSpeed = f.isBoss ? 290 : 375;
+    const maxSpeed = f.isBoss ? 290 : 385;
     const arenaFriction = world.arena.friction ?? 1;
-    const accel = f.grounded ? 2600 * (0.35 + 0.65 * arenaFriction) : 1480;
+    const isIce = arenaFriction < 0.6;
+    const reversing = moveDir !== 0 && f.vx !== 0 && Math.sign(f.vx) !== moveDir;
 
     if (f.rollTimer <= 0) {
       if (moveDir !== 0) {
-        f.vx += moveDir * accel * dt;
-        // Clamp only if we weren't launched faster by knockback
-        if (Math.abs(f.vx) > maxSpeed && Math.sign(f.vx) === moveDir) {
-          f.vx -= (f.vx - moveDir * maxSpeed) * Math.min(1, dt * (f.grounded ? 6.5 * arenaFriction : 1.8));
+        const targetVx = moveDir * maxSpeed;
+        if (f.grounded) {
+          const rate = isIce
+            ? (reversing ? 3000 : 1700)
+            : (reversing ? 9200 : 4800);
+          if (Math.abs(f.vx) > maxSpeed && Math.sign(f.vx) === moveDir) {
+            f.vx += (targetVx - f.vx) * Math.min(1, dt * (isIce ? 3.5 : 8.5));
+          } else {
+            const delta = rate * dt;
+            if (Math.abs(targetVx - f.vx) <= delta) f.vx = targetVx;
+            else f.vx += Math.sign(targetVx - f.vx) * delta;
+          }
+        } else {
+          const airRate = reversing ? 3400 : 2500;
+          if (Math.abs(f.vx) > maxSpeed && Math.sign(f.vx) === moveDir) {
+            f.vx += (targetVx - f.vx) * Math.min(1, dt * 1.6);
+          } else {
+            const delta = airRate * dt;
+            if (Math.abs(targetVx - f.vx) <= delta) f.vx = targetVx;
+            else f.vx += Math.sign(targetVx - f.vx) * delta;
+          }
         }
-        f.runPhase += dt * (f.grounded ? 14 : 5);
+        f.runPhase += dt * (f.grounded ? 15 : 5);
       } else if (f.grounded) {
-        f.vx *= Math.pow(arenaFriction < 0.35 ? 0.35 : 0.001, dt);
-        if (Math.abs(f.vx) < 8) f.vx = 0;
+        if (Math.abs(f.vx) > maxSpeed + 40) {
+          f.vx *= Math.pow(isIce ? 0.14 : 0.002, dt);
+        } else {
+          const decel = (isIce ? 1300 : 5600) * dt;
+          if (Math.abs(f.vx) <= decel) f.vx = 0;
+          else f.vx -= Math.sign(f.vx) * decel;
+        }
+      } else if (Math.abs(f.vx) <= maxSpeed + 20) {
+        const airDecel = 1500 * dt;
+        if (Math.abs(f.vx) <= airDecel) f.vx = 0;
+        else f.vx -= Math.sign(f.vx) * airDecel;
       } else {
-        f.vx *= Math.pow(0.45, dt);
+        f.vx *= Math.pow(0.55, dt);
       }
     }
 
@@ -1960,6 +1987,10 @@ function updateFighterPhysics(
   if (f.rollTimer > 0) {
     f.rollTimer = Math.max(0, f.rollTimer - dt);
     f.spinAngle += f.rollDir * 24 * dt;
+    if (f.rollTimer === 0) {
+      const cap = f.isBoss ? 290 : 385;
+      f.vx = Math.max(-cap, Math.min(cap, f.vx));
+    }
   }
 
   // Active grapple spring tether physics
@@ -2028,6 +2059,7 @@ function updateFighterPhysics(
   }
 
   // Integrate & collide with platforms
+  const wasGrounded = f.grounded;
   const prevBottom = f.y + f.h;
   const prevLeft = f.x;
   const prevRight = f.x + f.w;
@@ -2040,10 +2072,15 @@ function updateFighterPhysics(
     if (pl.destroyed) continue;
     const isOneWay = pl.kind === 'thin' || pl.kind === 'bridge';
     const overlapX = f.x + f.w > pl.x + 1 && f.x < pl.x + pl.w - 1;
-    const overlapY = f.y + f.h > pl.y + 1 && f.y < pl.y + pl.h - 1;
+    const snapPad =
+      wasGrounded && f.vy >= 0 && !(isOneWay && f.dropThroughTimer > 0)
+        ? Math.max(4, Math.abs(pl.vy) * dt + 4)
+        : 0;
+    const touchesTop = f.y + f.h >= pl.y - snapPad && f.y < pl.y + pl.h;
+    const solidOverlapY = f.y + f.h > pl.y + 1 && f.y < pl.y + pl.h - 1;
 
-    if (overlapX && overlapY) {
-      // Landing on top of platform
+    if (overlapX && touchesTop) {
+      // Landing / staying grounded on top of platform
       if (
         f.vy >= -40 &&
         prevBottom <= pl.y + Math.max(18, f.vy * dt + 12) &&
@@ -2070,7 +2107,7 @@ function updateFighterPhysics(
             pl.crumbleTimer = 0.72;
           }
         }
-      } else if (!isOneWay) {
+      } else if (!isOneWay && solidOverlapY) {
         // Side wall collisions for solid decks & wall-kick!
         if (prevRight <= pl.x + 10) {
           f.x = pl.x - f.w;
